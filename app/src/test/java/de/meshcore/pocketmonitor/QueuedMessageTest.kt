@@ -35,6 +35,16 @@ class QueuedMessageTest {
     }
 
     @Test
+    fun detectsAmbiguousRepliesAtTheNotificationLimit() {
+        assertFalse(QueuedMessage.mayBeTruncated(172, 176))
+        assertTrue(QueuedMessage.mayBeTruncated(173, 176))
+        assertFalse(QueuedMessage.mayBeTruncated(173, 177))
+        assertTrue(QueuedMessage.mayBeTruncated(174, 177))
+        assertTrue(QueuedMessage.mayBeTruncated(175, 178))
+        assertFalse(QueuedMessage.mayBeTruncated(176, 179))
+    }
+
+    @Test
     fun waitsForGattAndCommitInEitherOrder() {
         for (ackFirst in listOf(true, false)) {
             val step = MessageSyncStep()

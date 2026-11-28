@@ -478,6 +478,7 @@ class HistoryInstrumentation : Instrumentation() {
         val sender = payload.sender?.let { "$it: " }.orEmpty()
         val channel = "11e4000004ff00".hexToByteArray() + timestamp + (sender + payload.text).encodeToByteArray()
         val pm = "10f40000${prefix}ff00".hexToByteArray() + timestamp + "Privat".encodeToByteArray()
+        val boundaryPm = pm.copyOf(16) + "x".repeat(157).encodeToByteArray()
         val cutoff = now - HISTORY_AGE_MS
         try {
             HistoryDatabase(targetContext, file).use { db ->
@@ -488,9 +489,11 @@ class HistoryInstrumentation : Instrumentation() {
                 check(writer.offerQueued(RxFrame(cutoff, channel), slot, contacts) { committed++ })
                 check(writer.offer(RxFrame(cutoff, publicFrame)))
                 check(writer.offerQueued(RxFrame(now, pm), slot, contacts) { committed++ })
+                check(writer.offerQueued(RxFrame(now, boundaryPm), slot, contacts, decodeText = false) { committed++ })
                 writer.close() // Disconnect before all callbacks finish.
                 withTimeout(10_000) { writer.completion.join() }
-                check(committed == 2)
+                check(committed == 3)
+                check(history.journal(id, null, null, null).newestFirst.any { it.frame.bytes.contentEquals(boundaryPm) })
                 check(history.messages(id, public.identity, null).rows.single().let {
                     it.sequence > 0 && it.text == payload.text && it.synchronized && it.receptionCount == 1L
                 })

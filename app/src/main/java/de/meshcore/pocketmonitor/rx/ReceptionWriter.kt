@@ -24,6 +24,7 @@ internal class ReceptionWriter(
             val frame: RxFrame,
             val slots: List<ChannelSlot>,
             val contactsByPrefix: Map<String, List<CompanionContact>>,
+            val decodeText: Boolean,
             val committed: () -> Unit,
         ) : Event
         data class Contacts(val contacts: List<CompanionContact>) : Event
@@ -101,7 +102,7 @@ internal class ReceptionWriter(
                     is Event.Queued -> {
                         val id = checkNotNull(companion) { "Companion-Identität fehlt." }
                         history.appendQueued(id.id, session, Received(++ordinal, current.frame), current.slots,
-                            current.contactsByPrefix)
+                            current.contactsByPrefix, decodeText = current.decodeText)
                         current.committed()
                         event = queue.receiveCatching().getOrNull()
                     }
@@ -142,8 +143,9 @@ internal class ReceptionWriter(
     fun offer(frame: RxFrame) = !frame.isJournalable() || queue.trySend(Event.Frame(frame)).isSuccess
 
     fun offerQueued(frame: RxFrame, slots: List<ChannelSlot>,
-                    contactsByPrefix: Map<String, List<CompanionContact>>, committed: () -> Unit) =
-        queue.trySend(Event.Queued(frame, slots, contactsByPrefix, committed)).isSuccess
+                    contactsByPrefix: Map<String, List<CompanionContact>>, decodeText: Boolean = true,
+                    committed: () -> Unit) =
+        queue.trySend(Event.Queued(frame, slots, contactsByPrefix, decodeText, committed)).isSuccess
 
     fun close() {
         queue.close()

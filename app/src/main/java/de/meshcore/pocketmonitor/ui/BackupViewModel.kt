@@ -105,17 +105,18 @@ internal class BackupViewModel(application: Application) : AndroidViewModel(appl
                         BackupState.Notice("App-Daten und Einstellungen wurden wiederhergestellt.")
                     }
                     is BackupContents.Setup -> {
-                        val skippedContacts = connection.restoreSetup(
+                        val result = connection.restoreSetup(
                             checkNotNull(session) { "Companion ist getrennt." }, contents.setup, includeIdentity,
                         ) { progress ->
                             mutableState.value = BackupState.Working(checkNotNull(restore).copy(progress = progress))
                         }
-                        val contactNotice = when (skippedContacts) {
+                        val contactNotice = when (result.skippedContacts) {
                             0 -> ""
                             1 -> " Ein Kontakt wurde aus Platzgründen ausgelassen."
-                            else -> " $skippedContacts Kontakte wurden aus Platzgründen ausgelassen."
+                            else -> " ${result.skippedContacts} Kontakte wurden aus Platzgründen ausgelassen."
                         }
-                        BackupState.Notice("Companion-Setup wiederhergestellt.$contactNotice Verbinde den Companion erneut.")
+                        val gpsNotice = if (result.skippedGps) " Der GPS-Schalter wurde ausgelassen, da das Zielgerät kein steuerbares GPS meldet." else ""
+                        BackupState.Notice("Companion-Setup wiederhergestellt.$contactNotice$gpsNotice Verbinde den Companion erneut.")
                     }
                 }
             }

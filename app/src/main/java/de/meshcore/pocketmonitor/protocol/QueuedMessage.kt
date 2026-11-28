@@ -19,6 +19,7 @@ internal data class QueuedMessage(
         const val NEXT = 0x0a
         const val EMPTY = 0x0a
         const val WAITING = 0x83
+        const val MIN_BLE_SYNC_MTU = 176
         private const val CONTACT = 0x07
         private const val CHANNEL = 0x08
         private const val CONTACT_V3 = 0x10
@@ -27,6 +28,10 @@ internal data class QueuedMessage(
 
         fun isQueueEntry(code: Int?) =
             code == CONTACT || code == CHANNEL || code == CONTACT_V3 || code == CHANNEL_V3 || code == CHANNEL_DATA
+
+        // A notification at the ATT limit can be a complete frame or a prefix of a longer frame.
+        fun mayBeTruncated(size: Int, mtu: Int): Boolean =
+            mtu < CompanionProtocol.FULL_FRAME_MTU && size == mtu - 3
 
         fun decode(frame: ByteArray): QueuedMessage? {
             val code = frame.firstOrNull()?.toInt()?.and(0xff)

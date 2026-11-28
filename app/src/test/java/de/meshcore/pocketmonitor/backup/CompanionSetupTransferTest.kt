@@ -1,6 +1,7 @@
 package de.meshcore.pocketmonitor.backup
 
 import de.meshcore.pocketmonitor.protocol.ChannelChange
+import de.meshcore.pocketmonitor.protocol.CompanionGps
 import de.meshcore.pocketmonitor.protocol.CompanionManagement
 import de.meshcore.pocketmonitor.protocol.CompanionPosition
 import de.meshcore.pocketmonitor.protocol.CompanionRead
@@ -18,13 +19,34 @@ import org.junit.Test
 
 class CompanionSetupTransferTest {
     @Test
+    fun backupWithGpsRestoresSetupOnTargetWithoutGps() = runBlocking {
+        val source = Companion(0x11, name = "Quelle", position = CompanionPosition(123, 456))
+        source.gpsEnabled = true
+        source.channels[0] = channel(0, "Test")
+        source.contacts.add(contact(0x37))
+        val captured = source.transfer.capture(source.identity, includeIdentity = false)
+        val target = Companion(0x22, name = "Ziel")
+
+        assertEquals(CompanionGps.ENABLED, captured.gps)
+        val result = target.transfer.restore(captured, target.identity, restoreIdentity = false)
+
+        assertEquals(SetupRestoreResult(skippedContacts = 0, skippedGps = true), result)
+        assertEquals("Quelle", target.name)
+        assertEquals(source.position, target.position)
+        assertArrayEquals(source.channels[0], target.channels[0])
+        assertArrayEquals(source.contacts.single(), target.contacts.single())
+    }
+
+    @Test
     fun migratesSetupAndOptionalIdentityAndKeepsAdditionalContacts() = runBlocking {
         val source = Companion(0x11, name = "Quelle", frequency = 869_525, position = CompanionPosition(123, 456))
+        source.gpsEnabled = true
         source.contacts.add(contact(0x37))
         source.contacts.add(contact(0x39))
         source.channels[0] = channel(0, "Test")
         source.scope = (checkNotNull(CompanionManagement.scopeCommand("#test"))).copyOf().apply { this[0] = 0x1c }
         val target = Companion(0x22, name = "Ziel", frequency = 868_000)
+        target.gpsEnabled = false
         target.contacts.addAll(listOf(contact(0x38), contact(0x39)))
         target.channels[1] = channel(1, "Alt")
         val captured = source.transfer.capture(source.identity, includeIdentity = true)
@@ -33,12 +55,14 @@ class CompanionSetupTransferTest {
         }.toByteArray()
         val restored = DataInputStream(serialized.inputStream()).use(CompanionSetup::read)
         val progress = mutableListOf<SetupRestoreProgress>()
-        target.transfer.restore(restored, target.identity, restoreIdentity = true, onProgress = progress::add)
+        val result = target.transfer.restore(restored, target.identity, restoreIdentity = true, onProgress = progress::add)
 
+        assertEquals(SetupRestoreResult(skippedContacts = 0, skippedGps = false), result)
         assertEquals(source.identity, target.identity)
         assertEquals(source.name, target.name)
         assertEquals(source.frequency, target.frequency)
         assertEquals(source.position, target.position)
+        assertEquals(source.gpsEnabled, target.gpsEnabled)
         assertArrayEquals(source.scope, target.scope)
         for (index in source.channels.indices) assertArrayEquals(source.channels[index], target.channels[index])
         assertEquals(listOf(0x38.toByte(), 0x39.toByte(), 0x37.toByte()), target.contacts.map { it[1] })
@@ -89,9 +113,9 @@ class CompanionSetupTransferTest {
         target.contacts.add(contact(0x33).apply { this[34] = 1 })
         val captured = source.transfer.capture(source.identity, includeIdentity = true)
 
-        val skipped = target.transfer.restore(captured, target.identity, restoreIdentity = true)
+        val result = target.transfer.restore(captured, target.identity, restoreIdentity = true)
 
-        assertEquals(1, skipped)
+        assertEquals(1, result.skippedContacts)
         assertEquals(source.identity, target.identity)
         assertEquals("Quelle", target.name)
         assertEquals(listOf(0x33.toByte(), 0x31.toByte()), target.contacts.map { it[1] })
@@ -108,9 +132,9 @@ class CompanionSetupTransferTest {
         val captured = source.transfer.capture(source.identity, includeIdentity = false)
 
         val progress = mutableListOf<SetupRestoreProgress>()
-        val skipped = target.transfer.restore(captured, target.identity, restoreIdentity = false, onProgress = progress::add)
+        val result = target.transfer.restore(captured, target.identity, restoreIdentity = false, onProgress = progress::add)
 
-        assertEquals(2, skipped)
+        assertEquals(2, result.skippedContacts)
         assertEquals(listOf(0, 1, 2), progress.map { it.skippedContacts }.distinct())
         assertEquals(listOf(0, 1), progress.map { it.restoredContacts }.distinct())
         assertEquals("Quelle", target.name)
@@ -131,6 +155,7 @@ class CompanionSetupTransferTest {
         val identity get() = ByteArray(32) { publicByte }.toHexString()
         var keyExport = true
         var keyImport = true
+        var gpsEnabled: Boolean? = null
         var identityChanges = 0
         val channels = MutableList(slotCount) { index -> ChannelChange.clearCommand(index).apply { this[0] = 0x12 } }
         val contacts = mutableListOf<ByteArray>()
@@ -148,7 +173,16 @@ class CompanionSetupTransferTest {
                     this[2] = (advertisedContactCapacity / 2).toByte()
                     this[3] = channels.size.toByte()
                 }
-                0x28 -> byteArrayOf(0x15)
+                0x28 -> byteArrayOf(0x15) + (gpsEnabled?.let { if (it) "gps:1" else "gps:0" }.orEmpty()).encodeToByteArray()
+                0x29 -> {
+                    check(gpsEnabled != null) { "GPS-Schreibbefehl ohne steuerbares GPS" }
+                    gpsEnabled = when (bytes.decodeToString(1)) {
+                        "gps:1" -> true
+                        "gps:0" -> false
+                        else -> error("Ungültiger GPS-Schreibbefehl")
+                    }
+                    byteArrayOf(0)
+                }
                 0x1f -> channels[bytes[1].toUByte().toInt()].copyOf()
                 0x40 -> scope.copyOf()
                 23 -> if (keyExport) byteArrayOf(14) + ByteArray(64) { publicByte } else byteArrayOf(15)

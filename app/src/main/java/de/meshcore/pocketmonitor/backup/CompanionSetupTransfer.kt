@@ -17,6 +17,8 @@ internal data class SetupRestoreProgress(
     val skippedContacts: Int = 0,
 )
 
+internal data class SetupRestoreResult(val skippedContacts: Int, val skippedGps: Boolean)
+
 internal class CompanionSetupTransfer(
     private val exchange: suspend (CompanionRead) -> ByteArray,
     private val readContacts: suspend () -> List<ByteArray>,
@@ -46,7 +48,7 @@ internal class CompanionSetupTransfer(
         targetKey: String,
         restoreIdentity: Boolean,
         onProgress: (SetupRestoreProgress) -> Unit = {},
-    ): Int {
+    ): SetupRestoreResult {
         val device = readDevice()
         val target = readSelf(targetKey)
         val actualRadio = SetupRadio.read(target)
@@ -70,7 +72,7 @@ internal class CompanionSetupTransfer(
         check(source.repeat != 1 || device.repeat >= 0) { "Das Zielgerät unterstützt den Client-Repeater-Modus nicht." }
         check(source.scope.size <= 1 || targetScope.isNotEmpty()) { "Das Zielgerät unterstützt keinen Standard-Scope." }
         val sourceGps = source.gps
-        check(!sourceGps.available || targetGps.available) { "Das Zielgerät meldet kein steuerbares GPS." }
+        val skippedGps = sourceGps.available && targetGps == CompanionGps.UNAVAILABLE
 
         val desiredKey = if (restoreIdentity) {
             checkNotNull(source.privateKey) { "Die Sicherung enthält keinen privaten Identitätsschlüssel." }
@@ -112,7 +114,7 @@ internal class CompanionSetupTransfer(
             if (source.txPower != target[2].toInt()) {
                 apply("Sendeleistung", byteArrayOf(12, source.txPower.toByte()))
             }
-            if (sourceGps.available && sourceGps != targetGps) {
+            if (sourceGps.available && targetGps.available && sourceGps != targetGps) {
                 apply("GPS", CompanionManagement.gpsCommand(sourceGps == CompanionGps.ENABLED))
                 check(readGps(device.version) == sourceGps) { "GPS-Status stimmt nach dem Schreiben nicht überein." }
             }
@@ -196,7 +198,7 @@ internal class CompanionSetupTransfer(
                 (source.pathWidth == 0 || device.pathWidth == 0 || source.pathWidth == verifiedDevice.pathWidth)) {
                 "Companion-Einstellungen stimmen nach dem Schreiben nicht vollständig überein."
             }
-            return progress.skippedContacts
+            return SetupRestoreResult(progress.skippedContacts, skippedGps)
         } catch (error: IllegalStateException) {
             if (!attemptedWrite) throw error
             throw IllegalStateException("$step: ${error.message} Der Companion kann teilweise geändert sein.", error)

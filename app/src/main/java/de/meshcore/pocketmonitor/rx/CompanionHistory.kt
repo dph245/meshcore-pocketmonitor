@@ -323,9 +323,9 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
     }
 
     fun appendQueued(companion: String, session: String, item: Received, slots: List<ChannelSlot>,
-                     contactsByPrefix: Map<String, List<CompanionContact>>) {
+                     contactsByPrefix: Map<String, List<CompanionContact>>, decodeText: Boolean = true) {
         val database = db
-        val queued = QueuedMessage.decode(item.frame.bytes)
+        val queued = if (decodeText) QueuedMessage.decode(item.frame.bytes) else null
         val inserted = database.inTransaction {
             insertBatch(database, companion, session, listOf(item), listOf(null)) { id ->
                 if (queued != null) linkQueued(database, companion, id, queued, slots, contactsByPrefix)

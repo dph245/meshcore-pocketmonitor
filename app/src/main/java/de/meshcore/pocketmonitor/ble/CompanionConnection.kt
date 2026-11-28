@@ -18,6 +18,7 @@ import androidx.core.content.edit
 import de.meshcore.pocketmonitor.backup.CompanionSetup
 import de.meshcore.pocketmonitor.backup.CompanionSetupTransfer
 import de.meshcore.pocketmonitor.backup.SetupRestoreProgress
+import de.meshcore.pocketmonitor.backup.SetupRestoreResult
 import de.meshcore.pocketmonitor.protocol.GroupSend
 import de.meshcore.pocketmonitor.protocol.GroupSendStatus
 import de.meshcore.pocketmonitor.protocol.PrivateRetry
@@ -307,7 +308,7 @@ internal class CompanionConnection(private val context: Context, private val his
         setup: CompanionSetup,
         restoreIdentity: Boolean,
         onProgress: (SetupRestoreProgress) -> Unit,
-    ): Int =
+    ): SetupRestoreResult =
         withContext(setupDispatcher) {
             val connection = checkNotNull(current) { "Companion ist getrennt." }
             connection.withSetup(session, restore = true) { transfer, identity ->
@@ -537,6 +538,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private var commandChannelUncertain = false
         private var timeout: Runnable? = null
         private var messageSync: MessageSyncStep? = null
+        private var messageSyncWarning: String? = null
         private var messagesWaiting = true
         private var initialTelemetryPending = true
         private val resumeMessageSync = Runnable { guarded { startMessageSync() } }
@@ -777,10 +779,18 @@ internal class CompanionConnection(private val context: Context, private val his
                 val queueEntry = step?.receive(frame.bytes) ?: QueuedMessage.isQueueEntry(frame.code)
                 if (queueEntry) {
                     // A reply may arrive after a timeout while the connection is still open.
-                    val accepted = writer.offerQueued(frame, configuredSlots.toList(), contactsByPrefix) {
-                        if (step != null) handler.post {
+                    val mayBeTruncated = !isTcp && QueuedMessage.mayBeTruncated(frame.bytes.size, mtu)
+                    val accepted = writer.offerQueued(
+                        frame, configuredSlots.toList(), contactsByPrefix, decodeText = !mayBeTruncated,
+                    ) {
+                        if (step != null || mayBeTruncated) handler.post {
                             guarded {
-                                if (messageSync === step) {
+                                if (mayBeTruncated) {
+                                    val warning = "BLE-MTU $mtu: Mindestens eine Abrufantwort könnte gekürzt sein und steht nur in Rohdaten."
+                                    messageSyncWarning = warning
+                                    mutableStatus.value = mutableStatus.value.copy(messageSyncError = warning)
+                                }
+                                if (step != null && messageSync === step) {
                                     step.entryCommitted()
                                     messageSyncProgress(step)
                                 }
@@ -1134,10 +1144,11 @@ internal class CompanionConnection(private val context: Context, private val his
                 searches.history.value.busy || traceCommand != null || group != null || privateCommand != null ||
                 management != null || setupActive || privatePathQuery != null || commandChannelUncertain
             ) return
-            if (mtu < CompanionProtocol.FULL_FRAME_MTU) {
+            if (!isTcp && mtu < QueuedMessage.MIN_BLE_SYNC_MTU) {
                 messagesWaiting = false
                 mutableStatus.value = mutableStatus.value.copy(
-                    messageSyncError = "Nachrichtenabruf benötigt BLE-MTU ≥ ${CompanionProtocol.FULL_FRAME_MTU}.",
+                    messageSyncError = "Nachrichtenabruf pausiert: BLE-MTU $mtu, benötigt mindestens ${QueuedMessage.MIN_BLE_SYNC_MTU}. " +
+                        "Bei WLAN-fähiger Firmware über TCP verbinden.",
                 )
                 return
             }
@@ -1148,7 +1159,7 @@ internal class CompanionConnection(private val context: Context, private val his
             messagesWaiting = false
             messageSync = MessageSyncStep()
             if (!mutableStatus.value.syncingMessages) {
-                mutableStatus.value = mutableStatus.value.copy(syncingMessages = true, messageSyncError = null)
+                mutableStatus.value = mutableStatus.value.copy(syncingMessages = true, messageSyncError = messageSyncWarning)
                 publishCommandState()
             }
             val step = checkNotNull(messageSync)
@@ -1201,7 +1212,8 @@ internal class CompanionConnection(private val context: Context, private val his
             val state = mutableStatus.value
             mutableStatus.value = state.copy(
                 syncingMessages = false,
-                messageSyncError = reason?.let { "Nachrichtenabgleich unterbrochen. $it. Companion erneut verbinden." },
+                messageSyncError = reason?.let { "Nachrichtenabgleich unterbrochen. $it. Companion erneut verbinden." }
+                    ?: messageSyncWarning,
             )
             publishCommandState(if (uncertain) state.contacts.copy(canRefresh = false) else state.contacts)
         }
