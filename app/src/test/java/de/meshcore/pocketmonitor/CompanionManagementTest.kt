@@ -1,5 +1,6 @@
 package de.meshcore.pocketmonitor
 
+import de.meshcore.pocketmonitor.protocol.AutoAddContactType
 import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.CompanionContact
 import de.meshcore.pocketmonitor.protocol.CompanionGps
@@ -171,6 +172,84 @@ class CompanionManagementTest {
         assertArrayEquals(byteArrayOf(0x0f) + key.hexToByteArray(), CompanionManagement.removeContact(key))
         assertNull(CompanionManagement.removeContact(key.dropLast(1)))
         assertNull(CompanionManagement.addContact(CompanionAction.AddContact(key, "ä".repeat(16), ContactCategory.CHAT)))
+    }
+
+    @Test
+    fun favoriteChangesOnlyItsBitInTheFullContactFrame() {
+        val frame = ByteArray(148) { it.toByte() }.apply {
+            this[0] = 3
+            this[34] = 0xa4.toByte()
+        }
+        val key = frame.toHexString(1, 33, HexFormat.UpperCase)
+        assertFalse(checkNotNull(CompanionContact.decode(frame)).isFavorite)
+
+        val mark = checkNotNull(CompanionManagement.setContactFavorite(frame, key, true))
+        assertArrayEquals(frame.copyOf().apply { this[0] = 9; this[34] = 0xa5.toByte() }, mark)
+        val markedContact = mark.copyOf().apply { this[0] = 3 }
+        assertTrue(checkNotNull(CompanionContact.decode(markedContact)).isFavorite)
+        assertArrayEquals(frame.copyOf().apply { this[0] = 9 },
+            CompanionManagement.setContactFavorite(markedContact, key, false))
+        assertNull(CompanionManagement.setContactFavorite(markedContact.copyOf(147), key, false))
+        assertNull(CompanionManagement.setContactFavorite(markedContact, "AB".repeat(32), false))
+        assertNull(CompanionManagement.setContactFavorite(mark, key, false))
+    }
+
+    @Test
+    fun overwriteOldestAndContactTypesPreserveOtherFlagsAndOmitHopLimit() {
+        val oldFirmware = checkNotNull(CompanionManagement.autoAddConfig("1996".hexToByteArray()))
+        val current = checkNotNull(CompanionManagement.autoAddConfig("199707".hexToByteArray()))
+        assertFalse(oldFirmware.overwriteOldest)
+        assertTrue(current.overwriteOldest)
+        fun change(action: CompanionAction.EditAutoAddConfig) = CompanionManagement.autoAddCommand(
+            checkNotNull(current.withChange(action)), includeHopLimit = false,
+        )
+        assertArrayEquals("3a96".hexToByteArray(), change(CompanionAction.SetOverwriteOldest(false)))
+        val typeBits = listOf(0x02, 0x04, 0x08, 0x10)
+        AutoAddContactType.entries.zip(typeBits).forEach { (type, bit) ->
+            val included = (0x97 and bit) != 0
+            assertEquals(included, current.includes(type))
+            assertArrayEquals(byteArrayOf(58, (0x97 xor bit).toByte()), change(CompanionAction.SetAutoAddType(type, !included)))
+        }
+        assertNull(CompanionManagement.autoAddConfig(byteArrayOf(25)))
+        assertNull(CompanionManagement.autoAddConfig(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun autoAddHopLimitDistinguishesUnsupportedUnlimitedDirectAndMax() {
+        val current = checkNotNull(CompanionManagement.autoAddConfig("199707".hexToByteArray()))
+        val oldFirmware = checkNotNull(CompanionManagement.autoAddConfig("1997".hexToByteArray()))
+        assertEquals(6, current.maxHops)
+        assertNull(oldFirmware.wireHopLimit)
+        assertNull(oldFirmware.withChange(CompanionAction.SetAutoAddMaxHops(0)))
+        assertNull(current.withChange(CompanionAction.SetAutoAddMaxHops(-1)))
+        assertNull(current.withChange(CompanionAction.SetAutoAddMaxHops(64)))
+        for ((hops, wire) in listOf(null to 0, 0 to 1, 1 to 2, 63 to 64)) {
+            val changed = checkNotNull(current.withChange(CompanionAction.SetAutoAddMaxHops(hops)))
+            val command = CompanionManagement.autoAddCommand(changed, includeHopLimit = true)
+            assertArrayEquals(byteArrayOf(58, 0x97.toByte(), wire.toByte()), command)
+            val readBack = checkNotNull(CompanionManagement.autoAddConfig(command.copyOf().apply { this[0] = 25 }))
+            assertEquals(hops, readBack.maxHops)
+        }
+    }
+
+    @Test
+    fun autoAddAllChangesOnlyManualAddBitAndOmitsOtherSettings() {
+        val frame = ByteArray(58).apply {
+            this[0] = 5
+            this[44] = 1
+            this[45] = 2
+            this[46] = 0x39
+            this[47] = 0xa4.toByte()
+        }
+        val all = checkNotNull(CompanionManagement.otherParams(frame))
+        assertTrue(all.autoAddAll)
+        assertArrayEquals("26a5".hexToByteArray(),
+            CompanionManagement.otherParamCommand(all, CompanionAction.SetAutoAddAll(false)))
+        frame[47] = 0xa5.toByte()
+        val filtered = checkNotNull(CompanionManagement.otherParams(frame))
+        assertFalse(filtered.autoAddAll)
+        assertArrayEquals("26a4".hexToByteArray(),
+            CompanionManagement.otherParamCommand(filtered, CompanionAction.SetAutoAddAll(true)))
     }
 
     @Test

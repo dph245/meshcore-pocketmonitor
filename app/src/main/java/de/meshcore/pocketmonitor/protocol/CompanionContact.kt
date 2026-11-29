@@ -16,6 +16,7 @@ internal data class CompanionContact(
     val lastModifiedSeconds: Long,
 ) {
     val displayName: String get() = name.ifBlank { "Ohne Namen" }
+    val isFavorite: Boolean get() = (flags and FAVORITE_FLAG) != 0
     val isPrivateMessageContact: Boolean get() = type != TYPE_REPEATER && type != TYPE_ROOM_SERVER
     val typeLabel: String get() = when (type) {
         0 -> "Unbekannt"
@@ -27,6 +28,7 @@ internal data class CompanionContact(
     }
 
     companion object {
+        const val FAVORITE_FLAG = 0x01
         const val TYPE_REPEATER = 2
         const val TYPE_ROOM_SERVER = 3
 

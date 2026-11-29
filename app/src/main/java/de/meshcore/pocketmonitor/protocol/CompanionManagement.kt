@@ -29,10 +29,17 @@ internal sealed interface CompanionAction {
     }
     data class SetAdvertLocation(override val enabled: Boolean) : SetOtherParam
     data class SetMultiAcks(override val enabled: Boolean) : SetOtherParam
+    data class SetAutoAddAll(override val enabled: Boolean) : SetOtherParam
     data class SetPathHashWidth(val bytes: Int) : CompanionAction
     data class SetGpsEnabled(val enabled: Boolean) : CompanionAction
     data class AddContact(val key: String, val name: String, val category: ContactCategory) : CompanionAction
     data class RemoveContact(val key: String) : CompanionAction
+    data class SetContactFavorite(val key: String, val favorite: Boolean) : CompanionAction
+    data object ReadContactSettings : CompanionAction
+    sealed interface EditAutoAddConfig : CompanionAction
+    data class SetOverwriteOldest(val enabled: Boolean) : EditAutoAddConfig
+    data class SetAutoAddType(val type: AutoAddContactType, val enabled: Boolean) : EditAutoAddConfig
+    data class SetAutoAddMaxHops(val maxHops: Int?) : EditAutoAddConfig
     sealed interface EditChannel : CompanionAction {
         data class Add(val channel: NewChannel) : EditChannel
         data class Remove(val channel: ChannelReference) : EditChannel
@@ -49,7 +56,35 @@ internal data class CompanionOtherParams(
     val multiAcks: Boolean?,
 ) {
     val advertLocationEnabled: Boolean get() = advertLocationPolicy != 0.toByte()
+    val autoAddAll: Boolean get() = (manualAddContacts.toInt() and FILTER_CONTACT_TYPES) == 0
 }
+
+internal enum class AutoAddContactType(val label: String, val flag: Int) {
+    CHAT("Chat", 0x02), REPEATER("Repeater", 0x04), ROOM_SERVER("Roomserver", 0x08), SENSOR("Sensoren", 0x10),
+}
+
+internal data class CompanionAutoAddConfig(val mask: Int, val wireHopLimit: Int?) {
+    val overwriteOldest: Boolean get() = (mask and OVERWRITE_OLDEST) != 0
+    val maxHops: Int? get() = wireHopLimit?.takeIf { it > 0 }?.minus(1)
+
+    fun includes(type: AutoAddContactType): Boolean = (mask and type.flag) != 0
+
+    fun withChange(action: CompanionAction.EditAutoAddConfig): CompanionAutoAddConfig? = when (action) {
+        is CompanionAction.SetOverwriteOldest -> copy(mask = setFlag(mask, OVERWRITE_OLDEST, action.enabled))
+        is CompanionAction.SetAutoAddType -> copy(mask = setFlag(mask, action.type.flag, action.enabled))
+        is CompanionAction.SetAutoAddMaxHops -> {
+            val hops = action.maxHops
+            if (wireHopLimit == null || (hops != null && hops !in 0..CompanionManagement.MAX_AUTO_ADD_HOPS)) null
+            else copy(wireHopLimit = if (hops == null) 0 else hops + 1)
+        }
+    }
+}
+
+private const val FILTER_CONTACT_TYPES = 0x01
+private const val OVERWRITE_OLDEST = 0x01
+
+private fun setFlag(value: Int, flag: Int, enabled: Boolean): Int =
+    if (enabled) value or flag else value and flag.inv()
 
 internal enum class CompanionGps { UNKNOWN, UNAVAILABLE, DISABLED, ENABLED }
 
@@ -83,6 +118,8 @@ internal object CompanionManagement {
     const val CLI_REPLY = 0x1d
     const val LOCATION_PARAMS_MIN_VERSION = 5
     const val MULTI_ACKS_MIN_VERSION = 7
+    const val AUTO_ADD_MIN_VERSION = 8
+    const val MAX_AUTO_ADD_HOPS = 63
     const val OTHER_PARAMS_INFO_SIZE = 58
     const val PATH_HASH_INFO_SIZE = 82
     const val CUSTOM_VARS = 0x15
@@ -97,6 +134,9 @@ internal object CompanionManagement {
     private const val SET_CUSTOM_VAR: Byte = 0x29
     private const val ADD_CONTACT: Byte = 0x09
     private const val REMOVE_CONTACT: Byte = 0x0f
+    internal const val GET_AUTO_ADD_CONFIG: Byte = 59
+    internal const val AUTO_ADD_CONFIG = 25
+    private const val SET_AUTO_ADD_CONFIG: Byte = 58
     private const val REBOOT: Byte = 0x13
     private const val RUN_CLI: Byte = 0x42
     private val publicKeyPattern = Regex("[0-9a-fA-F]{64}")
@@ -139,6 +179,9 @@ internal object CompanionManagement {
             is CompanionAction.SetMultiAcks ->
                 byteArrayOf(SET_OTHER_PARAMS, current.manualAddContacts, current.telemetry,
                     current.advertLocationPolicy, if (action.enabled) 1 else 0)
+            is CompanionAction.SetAutoAddAll -> byteArrayOf(
+                SET_OTHER_PARAMS, setFlag(current.manualAddContacts.toInt(), FILTER_CONTACT_TYPES, !action.enabled).toByte(),
+            )
         }
 
     fun pathHashWidth(frame: ByteArray): Int? {
@@ -207,6 +250,28 @@ internal object CompanionManagement {
     }
 
     fun removeContact(key: String): ByteArray? = publicKey(key)?.let { byteArrayOf(REMOVE_CONTACT) + it }
+
+    fun setContactFavorite(frame: ByteArray, key: String, favorite: Boolean): ByteArray? {
+        val contact = CompanionContact.decode(frame) ?: return null
+        if (frame[0].toInt() != CompanionProtocol.CONTACT || contact.publicKey != key) return null
+        val flag = CompanionContact.FAVORITE_FLAG
+        return frame.copyOf().apply {
+            this[0] = ADD_CONTACT
+            this[34] = (if (favorite) contact.flags or flag else contact.flags and flag.inv()).toByte()
+        }
+    }
+
+    // Earlier firmware returns only the mask. The optional third byte encodes 0 = unlimited, 1 = direct.
+    fun autoAddConfig(frame: ByteArray): CompanionAutoAddConfig? {
+        if (frame.size < 2 || frame[0].toInt() != AUTO_ADD_CONFIG) return null
+        val hopLimit = frame.getOrNull(2)?.toInt()?.and(0xff)?.takeIf { it in 0..(MAX_AUTO_ADD_HOPS + 1) }
+        return CompanionAutoAddConfig(frame[1].toInt() and 0xff, hopLimit)
+    }
+
+    fun autoAddCommand(config: CompanionAutoAddConfig, includeHopLimit: Boolean): ByteArray {
+        val command = byteArrayOf(SET_AUTO_ADD_CONFIG, config.mask.toByte())
+        return if (includeHopLimit) command + checkNotNull(config.wireHopLimit).toByte() else command
+    }
 
     fun cliTextLimit(mtu: Int): Int = minOf(160, mtu - 7)
 

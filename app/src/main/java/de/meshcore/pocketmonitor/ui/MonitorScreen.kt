@@ -166,6 +166,7 @@ internal fun MonitorScreen(
                             MonitorTab("DISCOVER", R.drawable.ic_tab_discover),
                             MonitorTab("Nachrichten", R.drawable.ic_tab_messages, unreadHere.isNotEmpty()),
                             MonitorTab("Verbindung", R.drawable.ic_tab_settings),
+                            MonitorTab("Kontakte", R.drawable.ic_tab_contacts),
                         ),
                         Modifier.align(Alignment.CenterHorizontally),
                     )
@@ -238,7 +239,7 @@ internal fun MonitorScreen(
                         }
                         HistoryStorage(model, historyReady, historyCleanup)
                         connection.management?.let { management ->
-                            CompanionControls(management, contacts, model)
+                            CompanionControls(management, model)
                         }
                         Row(
                             Modifier.fillMaxWidth()
@@ -309,6 +310,10 @@ internal fun MonitorScreen(
                         ChannelView(model, companion, connection.channelError.takeIf { messageTab == 0 },
                             Modifier.weight(1f), privateMessages = messageTab == 1, unread = unreadHere,
                             channelManagement = connection.channelManagement)
+                    }
+                } else if (selectedTab == 4) {
+                    key(connection.management?.session) {
+                        ContactOverview(contacts, connection.management, model, Modifier.weight(1f))
                     }
                 } else if (selectedTab == 1) {
                     SecondaryTabRow(selectedTabIndex = discoverTab) {

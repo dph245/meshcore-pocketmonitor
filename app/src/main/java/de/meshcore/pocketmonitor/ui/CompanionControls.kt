@@ -18,16 +18,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import de.meshcore.pocketmonitor.ble.ContactStatus
 import de.meshcore.pocketmonitor.ble.ManagementStatus
 import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.CompanionManagement
 
-private enum class CompanionPanel { SCOPE, CONTACTS, CLI, POSITION, LOCATION_SETTINGS, RADIO_SETTINGS, REBOOT }
+private enum class CompanionPanel { SCOPE, CLI, POSITION, LOCATION_SETTINGS, RADIO_SETTINGS, REBOOT }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CompanionControls(status: ManagementStatus, contacts: ContactStatus, model: MonitorViewModel) {
+internal fun CompanionControls(status: ManagementStatus, model: MonitorViewModel) {
     var panel by remember(status.session) { mutableStateOf<CompanionPanel?>(null) }
     var advertPending by remember(status.session) { mutableStateOf(false) }
     var rebootPending by remember(status.session) { mutableStateOf(false) }
@@ -50,9 +49,6 @@ internal fun CompanionControls(status: ManagementStatus, contacts: ContactStatus
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { panel = CompanionPanel.SCOPE }, enabled = status.available && status.scopeName != null) {
             Text("Scope ändern")
-        }
-        OutlinedButton(onClick = { panel = CompanionPanel.CONTACTS }) {
-            Text(contacts.book?.let { "Kontakte (${it.list.contacts.size})" } ?: "Kontakte")
         }
         OutlinedButton(onClick = { panel = CompanionPanel.CLI }) { Text("Companion-CLI") }
     }
@@ -93,11 +89,6 @@ internal fun CompanionControls(status: ManagementStatus, contacts: ContactStatus
             onSave = { scope, completed ->
                 model.manageCompanion(status.session, CompanionAction.SetScope(scope), completed)
             },
-            onDismiss = { panel = null },
-        )
-        CompanionPanel.CONTACTS -> ContactOverview(
-            contacts, ready, model::refreshContacts,
-            onChange = { action, completed -> model.manageCompanion(status.session, action, completed) },
             onDismiss = { panel = null },
         )
         CompanionPanel.CLI -> CompanionTerminal(

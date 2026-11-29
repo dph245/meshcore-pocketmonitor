@@ -37,6 +37,7 @@ import de.meshcore.pocketmonitor.protocol.ChannelQuery
 import de.meshcore.pocketmonitor.protocol.ChannelReference
 import de.meshcore.pocketmonitor.protocol.reference
 import de.meshcore.pocketmonitor.protocol.CompanionAction
+import de.meshcore.pocketmonitor.protocol.CompanionAutoAddConfig
 import de.meshcore.pocketmonitor.protocol.CompanionManagement
 import de.meshcore.pocketmonitor.protocol.CompanionOtherParams
 import de.meshcore.pocketmonitor.protocol.CompanionGps
@@ -141,6 +142,9 @@ internal data class ManagementStatus(
     val canSetMultiAcks: Boolean,
     val pathHashWidth: Int?,
     val canSetPathHashWidth: Boolean,
+    val canReadContactSettings: Boolean,
+    val autoAddAll: Boolean?,
+    val autoAddConfig: CompanionAutoAddConfig?,
 )
 
 private class SetupExchange(val reply: CompanionRead) {
@@ -154,6 +158,7 @@ private class ManagementTransaction(
     var reply: CompanionRead? = null
     var verifyingScope: ByteArray? = null
     var verifyingOtherParam = false
+    var expectedAutoAdd: CompanionAutoAddConfig? = null
     var cliPrefix: String? = null
     var channelChange: ChannelChange? = null
     var verifyingChannel = false
@@ -172,7 +177,7 @@ internal data class LiveRepeaterSnapshot(val companion: String, val rows: List<H
 
 internal data class PrivatePathSnapshot(val session: String, val key: String, val contact: CompanionContact?)
 
-private class PrivatePathQuery(val key: String) : CompanionRead(PrivateSend.readContact(key), CompanionProtocol.CONTACT)
+private class ContactByKeyQuery(val key: String) : CompanionRead(PrivateSend.readContact(key), CompanionProtocol.CONTACT)
 
 internal data class PrivateSender(
     val session: String,
@@ -469,7 +474,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private var privateCommand: PrivateCommand? = null
         private var watchedPrivateKey: String? = null
         private var privatePathPending = false
-        private var privatePathQuery: PrivatePathQuery? = null
+        private var privatePathQuery: ContactByKeyQuery? = null
         private val refreshPrivatePath = Runnable { guarded { refreshPrivatePathWhenIdle() } }
         private var privateCommandTimeout: Runnable? = null
         private var sendableContacts = emptyList<CompanionContact>()
@@ -506,6 +511,9 @@ internal class CompanionConnection(private val context: Context, private val his
         private var cliSequence = 0
         private var firmwareVersion: Int? = null
         private var pathHashWidth: Int? = null
+        private var autoAddConfig: CompanionAutoAddConfig? = null
+        private val canReadContactSettings get() =
+            (firmwareVersion ?: 0) >= CompanionManagement.AUTO_ADD_MIN_VERSION
         private val canSetMultiAcks get() = (firmwareVersion ?: 0) >= CompanionManagement.MULTI_ACKS_MIN_VERSION &&
             mtu >= CompanionManagement.OTHER_PARAMS_INFO_SIZE + 3
         private val canSetPathHashWidth get() = (firmwareVersion ?: 0) >= PrivateRoute.MULTIBYTE_MIN_VERSION &&
@@ -833,6 +841,9 @@ internal class CompanionConnection(private val context: Context, private val his
                 }
                 management?.reply?.let { reply ->
                     val prefix = management?.cliPrefix
+                    if (reply is ContactByKeyQuery && frame.code == CompanionProtocol.CONTACT &&
+                        CompanionContact.decode(frame.bytes)?.publicKey != reply.key
+                    ) return@guarded
                     if (frame.code != CompanionManagement.CLI_REPLY || prefix == null ||
                         CompanionManagement.cliReply(frame.bytes, prefix) != null
                     ) {
@@ -1312,6 +1323,9 @@ internal class CompanionConnection(private val context: Context, private val his
                     canSetMultiAcks,
                     pathHashWidth,
                     canSetPathHashWidth,
+                    canReadContactSettings,
+                    otherParams?.autoAddAll,
+                    autoAddConfig,
                 )
             } else null
             mutableStatus.value = state.copy(
@@ -1401,7 +1415,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 return
             }
             privatePathPending = false
-            val query = PrivatePathQuery(key)
+            val query = ContactByKeyQuery(key)
             privatePathQuery = query
             publishCommandState()
             if (write(query.command)) {
@@ -1412,14 +1426,14 @@ internal class CompanionConnection(private val context: Context, private val his
             }
         }
 
-        private fun privatePathProgress(query: PrivatePathQuery) {
+        private fun privatePathProgress(query: ContactByKeyQuery) {
             val frame = query.result ?: return
             val contact = frame.takeIf { it.firstOrNull() == CompanionProtocol.CONTACT.toByte() }
                 ?.let(CompanionContact::decode)
             finishPrivatePathRead(query, contact)
         }
 
-        private fun finishPrivatePathRead(query: PrivatePathQuery, contact: CompanionContact?, uncertain: Boolean = false) {
+        private fun finishPrivatePathRead(query: ContactByKeyQuery, contact: CompanionContact?, uncertain: Boolean = false) {
             clearTimeout()
             privatePathQuery = null
             if (uncertain) commandChannelUncertain = true
@@ -1557,7 +1571,11 @@ internal class CompanionConnection(private val context: Context, private val his
                     "Der Companion meldet kein steuerbares GPS-Modul."
                 action is CompanionAction.RunCli && (firmwareVersion ?: 0) < CompanionManagement.CLI_MIN_VERSION ->
                     "Companion-CLI benötigt Protokollversion 14 oder höher."
-                (action is CompanionAction.AddContact || action is CompanionAction.RemoveContact) &&
+                (action == CompanionAction.ReadContactSettings || action is CompanionAction.EditAutoAddConfig ||
+                    action is CompanionAction.SetAutoAddAll) &&
+                    !canReadContactSettings -> "Diese Companion-Firmware unterstützt die Kontakteinstellung nicht."
+                (action is CompanionAction.AddContact || action is CompanionAction.RemoveContact ||
+                    action is CompanionAction.SetContactFavorite) &&
                     !state.contacts.canRefresh -> "Kontaktliste ist nicht verfügbar."
                 else -> null
             }
@@ -1579,11 +1597,24 @@ internal class CompanionConnection(private val context: Context, private val his
                 CompanionAction.Reboot -> CompanionManagement.rebootCommand()
                 is CompanionAction.SetPosition -> CompanionManagement.positionCommand(action.position)
                 CompanionAction.ReadLocationSettings, CompanionAction.ReadRadioSettings, CompanionAction.ReadTraceRadio,
+                CompanionAction.ReadContactSettings,
                 is CompanionAction.SetOtherParam -> Command.APP_START.encode()
                 is CompanionAction.SetPathHashWidth -> CompanionManagement.pathHashCommand(action.bytes)
                 is CompanionAction.SetGpsEnabled -> CompanionManagement.gpsCommand(action.enabled)
                 is CompanionAction.AddContact -> CompanionManagement.addContact(action)
                 is CompanionAction.RemoveContact -> CompanionManagement.removeContact(action.key)
+                is CompanionAction.SetContactFavorite -> {
+                    if (state.contacts.book?.list?.contacts?.none { it.publicKey == action.key } != false) {
+                        finishManagement(error = "Dieser Kontakt ist nicht mehr im Kontaktbuch gespeichert.")
+                        return@guarded
+                    }
+                    writeManagement(ContactByKeyQuery(action.key))
+                    return@guarded
+                }
+                is CompanionAction.EditAutoAddConfig -> {
+                    readAutoAddConfig()
+                    return@guarded
+                }
                 is CompanionAction.ResetPrivatePath -> PrivateSend.resetPath(action.key)
                 is CompanionAction.RunCli -> CompanionManagement.cliCommand(
                     action.text, checkNotNull(prefix), CompanionManagement.cliTextLimit(mtu),
@@ -1606,9 +1637,11 @@ internal class CompanionConnection(private val context: Context, private val his
                 is CompanionAction.AddContact, is CompanionAction.RemoveContact ->
                     prepareContactChange(action, command)
                 CompanionAction.ReadLocationSettings, CompanionAction.ReadRadioSettings, CompanionAction.ReadTraceRadio,
+                CompanionAction.ReadContactSettings,
                 is CompanionAction.SetOtherParam -> {
                     otherParams = null
                     if (action == CompanionAction.ReadLocationSettings) gps = CompanionGps.UNKNOWN
+                    if (action == CompanionAction.ReadContactSettings) autoAddConfig = null
                     writeManagement(CompanionRead(command, Command.APP_START.expectedReply))
                 }
                 is CompanionAction.RunCli ->
@@ -1751,6 +1784,7 @@ internal class CompanionConnection(private val context: Context, private val his
                     val label = when (action) {
                         is CompanionAction.SetAdvertLocation -> "Standortfreigabe"
                         is CompanionAction.SetMultiAcks -> "Multi-ACKs"
+                        is CompanionAction.SetAutoAddAll -> "Alle Kontakttypen aufnehmen"
                     }
                     if (reply.command[0].toInt() == Command.APP_START.code) {
                         updateFromSelfInfo(frame)
@@ -1758,6 +1792,7 @@ internal class CompanionConnection(private val context: Context, private val his
                         val actual = when (action) {
                             is CompanionAction.SetAdvertLocation -> current?.advertLocationEnabled
                             is CompanionAction.SetMultiAcks -> current?.multiAcks
+                            is CompanionAction.SetAutoAddAll -> current?.autoAddAll
                         }
                         when {
                             tx.verifyingOtherParam -> finishManagement(
@@ -1817,6 +1852,31 @@ internal class CompanionConnection(private val context: Context, private val his
                 }
                 is CompanionAction.AddContact, is CompanionAction.RemoveContact ->
                     verifyContactChange(action, reply.command)
+                is CompanionAction.SetContactFavorite -> {
+                    if (reply is ContactByKeyQuery) {
+                        val command = CompanionManagement.setContactFavorite(frame, action.key, action.favorite)
+                        when {
+                            command == null -> finishManagement(error = "Kontakt konnte nicht gelesen werden.")
+                            frame[34] == command[34] -> verifyContactChange(action, command)
+                            else -> writeManagement(CompanionRead(command, CompanionProtocol.OK))
+                        }
+                    } else if (code == CompanionProtocol.OK && frame.size == 1) {
+                        verifyContactChange(action, reply.command)
+                    } else {
+                        finishManagement(error = "Ungültige Bestätigung der Favoritenmarkierung.")
+                    }
+                }
+                CompanionAction.ReadContactSettings -> {
+                    if (reply.command[0].toInt() == Command.APP_START.code) {
+                        updateFromSelfInfo(frame)
+                        readAutoAddConfig()
+                    } else {
+                        autoAddConfig = CompanionManagement.autoAddConfig(frame)
+                        finishManagement(error = if (autoAddConfig == null) "Kontakteinstellungen konnten nicht gelesen werden." else null)
+                    }
+                }
+                is CompanionAction.EditAutoAddConfig ->
+                    autoAddProgress(tx, action, reply, frame)
                 is CompanionAction.SendAdvert, is CompanionAction.SetPosition -> {
                     if (code != CompanionProtocol.OK || frame.size != 1) {
                         finishManagement(error = "Ungültige Bestätigung vom Companion.")
@@ -1886,6 +1946,50 @@ internal class CompanionConnection(private val context: Context, private val his
             CompanionManagement.selfPosition(frame)?.let { selfPosition = it }
         }
 
+        private fun readAutoAddConfig() {
+            writeManagement(CompanionRead(
+                byteArrayOf(CompanionManagement.GET_AUTO_ADD_CONFIG), CompanionManagement.AUTO_ADD_CONFIG,
+            ))
+        }
+
+        private fun autoAddProgress(
+            tx: ManagementTransaction, action: CompanionAction.EditAutoAddConfig, reply: CompanionRead, frame: ByteArray,
+        ) {
+            if (reply.command[0] != CompanionManagement.GET_AUTO_ADD_CONFIG) {
+                if (frame.contentEquals(byteArrayOf(CompanionProtocol.OK.toByte()))) {
+                    readAutoAddConfig()
+                } else {
+                    autoAddConfig = null
+                    finishManagement(error = "Ungültige Bestätigung der Kontakteinstellung.")
+                }
+                return
+            }
+
+            val current = CompanionManagement.autoAddConfig(frame)
+            autoAddConfig = current
+            if (current == null) {
+                finishManagement(error = "Kontakteinstellungen konnten nicht gelesen werden.")
+                return
+            }
+            val expected = tx.expectedAutoAdd
+            if (expected != null) {
+                finishManagement(error = if (expected == current) null else "Companion hat die Kontakteinstellung nicht bestätigt.")
+                return
+            }
+            val requested = current.withChange(action)
+            when {
+                requested == null -> finishManagement(error = "Hop-Grenze ist für diese Firmware oder Eingabe nicht verfügbar.")
+                requested == current -> finishManagement()
+                else -> {
+                    tx.expectedAutoAdd = requested
+                    writeManagement(CompanionRead(
+                        CompanionManagement.autoAddCommand(requested, includeHopLimit = action is CompanionAction.SetAutoAddMaxHops),
+                        CompanionProtocol.OK,
+                    ))
+                }
+            }
+        }
+
         private fun readPathHashWidth() {
             pathHashWidth = null
             writeManagement(CompanionRead(Command.DEVICE_QUERY.encode(), Command.DEVICE_QUERY.expectedReply))
@@ -1912,6 +2016,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 val verified = complete != null && when (action) {
                     is CompanionAction.AddContact -> actual?.type == action.category.type && actual.name == action.name.trim()
                     is CompanionAction.RemoveContact -> actual == null
+                    is CompanionAction.SetContactFavorite -> actual?.isFavorite == action.favorite
                     else -> false
                 }
                 val error = if (verified) null else "Kontaktänderung vom Companion unbestätigt." +
@@ -1928,6 +2033,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 commandChannelUncertain = true
                 if (tx.action is CompanionAction.SetScope) updateDefaultScope(null)
                 if (tx.action is CompanionAction.SetOtherParam) otherParams = null
+                if (tx.action is CompanionAction.EditAutoAddConfig) autoAddConfig = null
                 if (tx.action is CompanionAction.SetPathHashWidth) pathHashWidth = null
                 if (tx.action is CompanionAction.SetGpsEnabled) gps = CompanionGps.UNKNOWN
             }
