@@ -189,7 +189,7 @@ internal class AppBackup(private val context: Context, private val history: Comp
         "conversation_preferences" -> when (key.substringAfterLast('/')) {
             "path", "flood", "route_width" -> value is Int
             "reset_path", "manual" -> value is Boolean
-            "private_order", "channel_order", "flood_scope", "route_hops" -> value is String
+            "private_order", "channel_order", "room_order", "flood_scope", "route_hops" -> value is String
             else -> false
         }
         else -> false

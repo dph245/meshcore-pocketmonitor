@@ -6,8 +6,10 @@ Native Android-App in Kotlin und Jetpack Compose. Die App verbindet sich per Blu
 
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
 ```
+
+Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.2.0-debug.apk`.
 
 Die kompakte Icon-Leiste enthält **Live-Funk** (Funkwellen), **DISCOVER** (Lupe), **Nachrichten** (Sprechblase) und **Verbindung** (Zahnrad). Langes Drücken zeigt den Namen; Screenreader lesen die Tab-Namen und ungelesenen Hinweise vor. Auch die Untertabs nutzen Icons. Beim ersten Öffnen erscheint **Verbindung** mit Gerätesuche, Verbinden/Trennen, Kontakten, Akku, Noise Floor und **Display aktiv halten**.
 
@@ -84,7 +86,7 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 
 ### Kanäle
 
-- Unter **Nachrichten** zeigt **Kanäle** die zuletzt gelesenen Slots sowie archivierte Kanäle mit Nachrichten. **Privat** zeigt private Unterhaltungen pro Companion. Beide Ansichten zeigen Absender, Senderzeit und Text und lassen sich offline lesen.
+- Unter **Nachrichten** zeigt **Kanäle** die zuletzt gelesenen Slots sowie archivierte Kanäle mit Nachrichten. **Privat** zeigt private Unterhaltungen und **Roomserver** die verfügbaren Room-Kontakte und Verläufe pro Companion. Gespeicherte Nachrichten lassen sich offline lesen.
 - Beim Verbinden und nach einem Wartehinweis ruft PocketMonitor die Nachrichtenwarteschlange des Companion ab. Der Abruf entfernt die Einträge auf dem Companion. Die lokale Historie bewahrt Abholungen 30 Tage auf. Unter „Verbindung → Funkaufbewahrung“ lässt sich die Frist für Funkempfänge auf 1 bis 30 Tage einstellen. [Protokoll, Grenzen und Dublettenabgleich](docs/message-sync.md)
 - Die Slots werden beim Verbindungsaufbau und bei geöffnetem Kanal-Tab regelmäßig gelesen, sobald der Companion-Befehlskanal frei ist. In einem aktiven Kanal lässt sich Text über den Companion senden. Scope-Auswahl, Sendestatus und lokale Repeat-Beobachtung sind unter [Group-TX](docs/group-tx.md) beschrieben.
 
@@ -93,6 +95,12 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 - **Live-Funk** zeigt für entschlüsselte `GRP_TXT` den Kanal, den im Text angegebenen Absender und die Nachricht. Die Details enthalten auch den Nachrichtenzeitstempel und die Kanal-MAC. Der Absendername ist eine Angabe des Senders und kann von jedem mit Kanalschlüssel gesetzt werden.
 - `Public` funktioniert mit dem bekannten Standardschlüssel unabhängig von der Slotbelegung. Nach der Initialisierung liest PocketMonitor die in `DEVICE_INFO` gemeldeten Slots einzeln mit `GET_CHANNEL` (`0x1F`, BLE-MTU ≥ 53). Ein belegter Hashtag-Slot wird für die öffentliche Entschlüsselung übernommen, wenn seine 16 Schlüsselbytes den ersten 16 Bytes von SHA-256 über den UTF-8-Namen einschließlich `#` entsprechen. Im Live-Funk bleiben Privatkanäle als verschlüsselte Pakete sichtbar. Der Kanal-Hash ist das erste Byte von SHA-256 über den Schlüssel. Bei Hash-Kollisionen prüft der Decoder die zweibytegekürzte HMAC-SHA256 über den Ciphertext mit den passenden öffentlichen Schlüsseln. AES-128-ECB liefert Unix-Zeit (32 Bit LE), Text-Flags und den gegebenenfalls nullaufgefüllten UTF-8-Text. [Companion-Protokoll](https://docs.meshcore.io/companion_protocol/), [Firmware-Kryptografie](https://github.com/meshcore-dev/MeshCore/blob/main/src/Utils.cpp)
 - Bei Transport-Routen prüft die App den ersten Transportcode gegen bekannte öffentliche Regionsnamen und den über `GET_DEFAULT_FLOOD_SCOPE` (`0x40`, Protokollversion ≥ 10, BLE-MTU ≥ 51) gelieferten Companion-Scope. Der 16-Bit-Code ist paketabhängig. Er stammt aus HMAC-SHA256 über Pakettyp und Funk-Payload mit dem Scope-Schlüssel. Mehrere Treffer werden als mehrdeutig angezeigt. Für unbekannte Scopes bleiben der Hexcode und in den Details auch der zweite Transportcode sichtbar. `0x0000` steht für den Wildcard-Scope. [TransportKeyStore.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/TransportKeyStore.cpp), [RegionMap.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/RegionMap.cpp)
+
+### Roomserver
+
+Unter **Nachrichten → Roomserver** einen Room-Kontakt auswählen und **Anmelden** antippen. Das Passwort kann bei einem schon eingerichteten Berechtigungseintrag leer bleiben. Die App zeigt den vom Server bestätigten Lese- oder Schreibzugriff an. Die Anmeldung gilt für die aktuelle Companion-Sitzung, und das Passwort wird nicht gespeichert.
+
+Der Roomserver schickt verfügbare Beiträge, die PocketMonitor über die Companion-Warteschlange abholt. Empfangene Beiträge zeigen das vom Server übermittelte Absenderpräfix. Mit Schreibberechtigung sind Beiträge bis 150 UTF-8-Bytes und innerhalb der Transportgrenze möglich. Routingoptionen und Sendeversuche entsprechen Privatnachrichten. „Vom Roomserver bestätigt“ erscheint nach dem passenden Funk-ACK.
 
 ### Private Nachrichten und Repeater live
 

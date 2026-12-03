@@ -59,6 +59,8 @@ import de.meshcore.pocketmonitor.rx.HistoryPage
 import de.meshcore.pocketmonitor.rx.MessageCursor
 import de.meshcore.pocketmonitor.rx.PRIVATE_ID_PREFIX
 import de.meshcore.pocketmonitor.protocol.PrivateSendStatus
+import de.meshcore.pocketmonitor.protocol.CompanionContact
+import de.meshcore.pocketmonitor.protocol.RoomAccess
 import android.database.sqlite.SQLiteException
 import android.content.ClipData
 import kotlinx.coroutines.Dispatchers
@@ -70,21 +72,37 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 
 @OptIn(ExperimentalLayoutApi::class)
+internal enum class ConversationKind(val title: String, val stateKey: String, val orderKey: String) {
+    CHANNEL("Kanäle", "channels", "channel_order"),
+    PRIVATE("Privat", "private", "private_order"),
+    ROOM("Roomserver", "rooms", "room_order");
+
+    val isContact get() = this != CHANNEL
+
+    fun includes(contact: CompanionContact): Boolean = when (this) {
+        CHANNEL -> false
+        PRIVATE -> contact.isPrivateMessageContact
+        ROOM -> contact.type == CompanionContact.TYPE_ROOM_SERVER
+    }
+}
+
 @Composable
 internal fun ChannelView(
     model: MonitorViewModel,
     companion: String?,
     connectionError: String?,
     modifier: Modifier = Modifier,
-    privateMessages: Boolean = false,
+    kind: ConversationKind = ConversationKind.CHANNEL,
     unread: Set<String> = emptySet(),
     channelManagement: ChannelManagementStatus? = null,
 ) {
-    var order by remember(model, privateMessages) { mutableStateOf(model.conversationOrder(privateMessages)) }
+    val contactConversation = kind.isContact
+    val emptyLabel = if (kind == ConversationKind.ROOM) "Keine Roomserver vorhanden." else "Keine privaten Unterhaltungen."
+    var order by remember(model, kind) { mutableStateOf(model.conversationOrder(kind)) }
     var selectedIdentity by rememberSaveable(companion) { mutableStateOf<String?>(null) }
     var contactQuery by remember(companion) { mutableStateOf("") }
     // The tab's saveable state can be restored after process death. Start the private list at the top.
-    val privateList = if (privateMessages) remember(companion) { LazyListState() } else null
+    val privateList = if (contactConversation) remember(companion) { LazyListState() } else null
     val conversationState = key(companion) { rememberSaveableStateHolder() }
     var previews by remember(companion) { mutableStateOf<List<ChannelPreview>?>(null) }
     var error by remember(companion) { mutableStateOf<String?>(null) }
@@ -99,7 +117,7 @@ internal fun ChannelView(
             var nextRefresh = 0L
             while (isActive) {
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (!privateMessages && now >= nextRefresh) {
+                if (!contactConversation && now >= nextRefresh) {
                     model.refreshChannels()
                     nextRefresh = now + 30_000
                 }
@@ -107,7 +125,7 @@ internal fun ChannelView(
                 if (revision != current) {
                     try {
                         val updated = withContext(Dispatchers.IO) {
-                            model.historyChannels(companion, privateMessages).map { channel ->
+                            model.historyChannels(companion, kind).map { channel ->
                                 val last = if (selectedIdentity == null) {
                                     model.channelMessages(companion, channel.identity, null, 1).rows.lastOrNull()
                                 } else null
@@ -125,14 +143,18 @@ internal fun ChannelView(
             }
         }
     }
-    val privateSender = if (privateMessages) {
+    val privateSender = if (contactConversation) {
         model.privateSender.collectAsStateWithLifecycle().value?.takeIf { it.companion == companion }
     } else null
-    val channels = remember(previews, privateSender?.contacts, order, unread) {
+    val liveContacts = if (kind == ConversationKind.ROOM) {
+        model.connectionStatus.collectAsStateWithLifecycle().value.contacts
+            .takeIf { it.journalName == companion }?.book?.list?.contacts.orEmpty()
+    } else privateSender?.contacts.orEmpty()
+    val channels = remember(previews, liveContacts, kind, order, unread) {
         val historical = previews.orEmpty()
         val existing = historical.mapTo(mutableSetOf()) { it.channel.identity }
-        val new = privateSender?.contacts.orEmpty().mapNotNull { contact ->
-            if (!contact.isPrivateMessageContact) return@mapNotNull null
+        val new = liveContacts.mapNotNull { contact ->
+            if (!kind.includes(contact)) return@mapNotNull null
             val id = PRIVATE_ID_PREFIX + contact.publicKey
             if (id in existing) null else ChannelPreview(
                 HistoryChannel(id, contact.name.ifBlank { contact.publicKey.take(12) }, null), null,
@@ -141,16 +163,16 @@ internal fun ChannelView(
         (historical + new).sortedWith(order.comparator(unread))
     }
     val channel = channels.firstOrNull { it.channel.identity == selectedIdentity }?.channel
-    val visibleChannels = remember(channels, contactQuery, privateMessages) {
+    val visibleChannels = remember(channels, contactQuery, contactConversation) {
         val query = contactQuery.trim()
-        if (!privateMessages || query.isEmpty()) channels else channels.filter { (contact) ->
+        if (!contactConversation || query.isEmpty()) channels else channels.filter { (contact) ->
             contact.name.contains(query, ignoreCase = true) ||
                 contact.identity.substringAfterLast(':').contains(query, ignoreCase = true)
         }
     }
     val closeConversation = { selectedIdentity = null }
     var managementSession by remember(companion) { mutableStateOf<String?>(null) }
-    val liveManagement = channelManagement?.takeIf { it.companion == companion && !privateMessages }
+    val liveManagement = channelManagement?.takeIf { it.companion == companion && !contactConversation }
     var channelAction by remember(companion) { mutableStateOf<ChannelListAction?>(null) }
     var actionSession by remember(companion) { mutableStateOf<String?>(null) }
     if (companion != null) channelAction?.let { action ->
@@ -167,11 +189,11 @@ internal fun ChannelView(
         )
     }
     LaunchedEffect(previews, channel) {
-        if (!privateMessages && previews != null && channel == null) closeConversation()
+        if (!contactConversation && previews != null && channel == null) closeConversation()
     }
     BackHandler(enabled = channel != null, onBack = closeConversation)
     Column(modifier) {
-        if (!privateMessages && companion != null && channel == null) {
+        if (!contactConversation && companion != null && channel == null) {
             val hasUnreadChannels = unread.any { !it.startsWith(PRIVATE_ID_PREFIX) }
             if (liveManagement != null || channels.isNotEmpty() || hasUnreadChannels) {
                 FlowRow {
@@ -203,11 +225,11 @@ internal fun ChannelView(
         when {
             companion == null -> Text("Companion verbinden, um Nachrichten anzuzeigen.")
             channel != null -> conversationState.SaveableStateProvider("$companion/${channel.identity}") {
-                PagedConversation(model, companion, channel, closeConversation, Modifier.weight(1f), privateMessages, privateSender)
+                PagedConversation(model, companion, channel, closeConversation, Modifier.weight(1f), kind, privateSender)
             }
-            channels.isNotEmpty() || (privateMessages && previews != null) -> {
+            channels.isNotEmpty() || (contactConversation && previews != null) -> {
                 val list = privateList ?: rememberLazyListState()
-                if (privateMessages) {
+                if (contactConversation) {
                     val firstIdentity = visibleChannels.firstOrNull()?.channel?.identity
                     val wasAtTop = remember(list, firstIdentity) {
                         list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
@@ -236,12 +258,12 @@ internal fun ChannelView(
                 }
                 ConversationSortMenu(order) {
                     order = it
-                    model.saveConversationOrder(privateMessages, it)
+                    model.saveConversationOrder(kind, it)
                     list.requestScrollToItem(0)
                 }
                 LazyColumn(Modifier.weight(1f), state = list) {
                     if (visibleChannels.isEmpty()) {
-                        item { Text(if (contactQuery.isNotBlank()) "Keine passenden Kontakte." else "Keine privaten Unterhaltungen.") }
+                        item { Text(if (contactQuery.isNotBlank()) "Keine passenden Kontakte." else emptyLabel) }
                     }
                     items(visibleChannels, key = { it.channel.identity }) { (item, last) ->
                         var menuOpen by remember { mutableStateOf(false) }
@@ -249,7 +271,7 @@ internal fun ChannelView(
                             liveManagement.channels.firstOrNull { it.identity == item.identity }
                         } else item.slot?.let { ChannelReference(it, item.name, item.identity) }
                         val openConversation = { selectedIdentity = item.identity }
-                        val interaction = if (privateMessages) Modifier.clickable(onClick = openConversation)
+                        val interaction = if (contactConversation) Modifier.clickable(onClick = openConversation)
                         else Modifier.combinedClickable(
                             onClick = openConversation,
                             onLongClickLabel = "Kanalmenü",
@@ -268,7 +290,7 @@ internal fun ChannelView(
                                     Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     when {
-                                        privateMessages ->
+                                        contactConversation ->
                                             Text(item.identity.substringAfterLast(':').take(12), style = MaterialTheme.typography.labelSmall)
                                         installed == null && !item.identity.startsWith("slot:") ->
                                             Text("Archiv · ${item.identity.take(8)}", style = MaterialTheme.typography.labelSmall)
@@ -298,7 +320,7 @@ internal fun ChannelView(
             }
             else -> Text(when {
                 previews == null -> "Lese Nachrichten …"
-                privateMessages -> "Keine privaten Unterhaltungen."
+                contactConversation -> emptyLabel
                 else -> "Keine Kanäle verfügbar."
             })
         }
@@ -340,8 +362,10 @@ private fun ConversationSortMenu(order: ConversationOrder, select: (Conversation
 @Composable
 private fun PagedConversation(
     model: MonitorViewModel, companion: String, channel: HistoryChannel, onBack: () -> Unit, modifier: Modifier,
-    privateMessages: Boolean, privateSender: PrivateSender?,
+    kind: ConversationKind, privateSender: PrivateSender?,
 ) {
+    val contactConversation = kind.isContact
+    val room = kind == ConversationKind.ROOM
     // Keep only one page of messages, plus the keys needed to navigate back.
     var boundaries by remember { mutableStateOf(listOf<MessageCursor?>(null)) }
     val before = boundaries.last()
@@ -379,7 +403,7 @@ private fun PagedConversation(
     var submitting by remember { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var receptionPathId by rememberSaveable { mutableStateOf<Long?>(null) }
-    if (!privateMessages) {
+    if (!contactConversation) {
         LaunchedEffect(model, companion, channel.identity) {
             if (scope == null) {
                 try {
@@ -415,14 +439,21 @@ private fun PagedConversation(
         }
     }
     val privateKey = channel.identity.removePrefix(PRIVATE_ID_PREFIX)
-    val eligible = privateSender?.takeIf { sender -> sender.contacts.any { it.publicKey == privateKey } }
-    val conversationHeader: (@Composable () -> Unit)? = if (privateMessages) {
-        { PrivatePathHeader(model, privateKey, eligible) }
+    val eligible = privateSender?.takeIf { sender ->
+        sender.contacts.any { it.publicKey == privateKey && kind.includes(it) }
+    }
+    val roomMemberships = if (room) model.roomMemberships.collectAsStateWithLifecycle().value else emptyMap()
+    val membership = roomMemberships[privateKey].takeIf { eligible != null }
+    val conversationHeader: (@Composable () -> Unit)? = if (contactConversation) {
+        {
+            if (room) RoomControls(model, privateKey, eligible, membership, roomMemberships.values.any { it.pending })
+            PrivatePathHeader(model, privateKey, eligible)
+        }
     } else null
     Column(modifier) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         ChannelConversation(channel.name, page?.rows.orEmpty(), onBack, Modifier.weight(1f), list,
-            backLabel = if (privateMessages) "‹ Privat" else "‹ Kanäle",
+            backLabel = "‹ ${kind.title}", room = room,
             header = conversationHeader,
             followLatest = before == null,
             onRead = if (before == null) null else { ids ->
@@ -432,25 +463,25 @@ private fun PagedConversation(
                     error = "Lesestatus konnte nicht gespeichert werden."
                 }
             },
-            onReply = if (privateMessages) null else { nickname ->
+            onReply = if (contactConversation) null else { nickname ->
                 draft = "@[$nickname] $draft"
                 sendError = null
             },
-            onReceptionPath = if (privateMessages) null else { id -> receptionPathId = id },
+            onReceptionPath = if (contactConversation) null else { id -> receptionPathId = id },
             onOutgoingDetails = { detailId = it }, onReusePrivate = { message ->
                 draft = message.text
                 sendError = null
             })
         val hasNewer = before != null
         val hasOlder = page?.hasOlder == true
-        if (!privateMessages || hasOlder || hasNewer) {
+        if (!contactConversation || hasOlder || hasNewer) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!privateMessages || hasNewer) TextButton(enabled = hasNewer, onClick = {
+                if (!contactConversation || hasNewer) TextButton(enabled = hasNewer, onClick = {
                     boundaries = boundaries.dropLast(1)
                     page = null
                     list.requestScrollToItem(0)
                 }) { Text("Neuere") }
-                if (!privateMessages || hasOlder) TextButton(enabled = hasOlder, onClick = {
+                if (!contactConversation || hasOlder) TextButton(enabled = hasOlder, onClick = {
                     page?.rows?.firstOrNull()?.let {
                         boundaries = boundaries + MessageCursor(it.timestampSeconds, it.sequence)
                         page = null
@@ -459,7 +490,7 @@ private fun PagedConversation(
                 }) { Text("Ältere") }
             }
         }
-        if (privateMessages) {
+        if (contactConversation) {
             val optionsRevision by model.privateOptionsRevision.collectAsStateWithLifecycle()
             val retryOptions = remember(model, companion, privateKey, optionsRevision) {
                 model.privateRetryOptions(companion, privateKey)
@@ -476,12 +507,12 @@ private fun PagedConversation(
                         sendError = result
                     }
                 }
-            }) { text, options ->
+            }, room = room, canSend = !room || membership?.access == RoomAccess.READ_WRITE) { text, options ->
                 val session = eligible?.session ?: return@PrivateComposer
                 if (submitting) return@PrivateComposer
                 submitting = true
                 sendError = null
-                model.sendPrivate(session, companion, privateKey, text, options) { result ->
+                val completed = { result: String? ->
                     submitting = false
                     sendError = result
                     if (result == null && draft == text) {
@@ -490,6 +521,8 @@ private fun PagedConversation(
                         list.requestScrollToItem(0)
                     }
                 }
+                if (room) model.sendRoom(session, companion, privateKey, text, options, completed)
+                else model.sendPrivate(session, companion, privateKey, text, options, completed)
             }
         } else {
             GroupComposer(draft, { draft = it }, scope, { scope = it }, sender, submitting, sendError) { text, chosen ->
@@ -519,6 +552,7 @@ internal fun ChannelConversation(
     modifier: Modifier = Modifier,
     list: LazyListState = rememberLazyListState(),
     backLabel: String = "‹ Kanäle",
+    room: Boolean = false,
     followLatest: Boolean = true,
     onRead: (suspend (List<Long>) -> Unit)? = null,
     onOutgoingDetails: ((Long) -> Unit)? = null,
@@ -603,7 +637,9 @@ internal fun ChannelConversation(
                             Column(outgoingBubble.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 ListRowText(message.text, messageStyle.copy(color = colors.onPrimaryContainer))
                                 ListRowText(message.timestampLabel, timeStyle.copy(color = colors.onPrimaryContainer))
-                                ListRowText(privateStatus.label, timeStyle.copy(color = colors.onPrimaryContainer))
+                                val status = if (room && privateStatus == PrivateSendStatus.ACKNOWLEDGED)
+                                    "Vom Roomserver bestätigt" else privateStatus.label
+                                ListRowText(status, timeStyle.copy(color = colors.onPrimaryContainer))
                                 message.privateProgressLabel?.let {
                                     ListRowText(it, timeStyle.copy(color = colors.onPrimaryContainer))
                                 }

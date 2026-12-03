@@ -31,16 +31,18 @@ internal fun PrivateComposer(
     draft: String, changeDraft: (String) -> Unit, sender: PrivateSender?, submitting: Boolean, error: String?,
     options: PrivateRetryOptions, changeOptions: (PrivateRetryOptions) -> Unit,
     onResetPath: () -> Unit,
+    room: Boolean = false,
+    canSend: Boolean = true,
     onSend: (String, PrivateRetryOptions) -> Unit,
 ) {
     var showOptions by remember { mutableStateOf(false) }
     val size = remember(draft) { GroupSend.textBytes(draft)?.size }
-    val limit = sender?.textLimit ?: 158
+    val limit = if (room) minOf(150, sender?.textLimit ?: 150) else sender?.textLimit ?: 158
     OutlinedTextField(
         value = draft,
         onValueChange = changeDraft,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Private Nachricht") },
+        label = { Text(if (room) "Room-Beitrag" else "Private Nachricht") },
         supportingText = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${size ?: 0} / $limit Bytes")
@@ -54,7 +56,7 @@ internal fun PrivateComposer(
         maxLines = 4,
     )
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (sender == null) {
+    if (sender == null && !room) {
         Text("Senden benötigt einen verbundenen Companion mit eindeutigem Kontakt.",
             style = MaterialTheme.typography.bodySmall)
     }
@@ -64,7 +66,7 @@ internal fun PrivateComposer(
     ) {
         Button(
             onClick = { onSend(draft, options) },
-            enabled = sender != null && !sender.busy && !submitting && size != null && size <= limit,
+            enabled = canSend && sender != null && !sender.busy && !submitting && size != null && size <= limit,
         ) { Text("Senden") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { showOptions = true }, enabled = !submitting) {

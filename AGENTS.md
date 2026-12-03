@@ -19,7 +19,7 @@ PocketMonitor ist eine native Android-App für MeshCore-Companions. Sie verbinde
 
 - Prüfe vor Änderungen `git status` und relevante Diffs. Erhalte vorhandene Nutzeränderungen. Halte Sprints thematisch eng und führe Commit, Push, Installation oder Funkversuche im jeweils beauftragten Umfang aus. Ein Vergleich oder Audit bleibt lesend, wenn zunächst ein Bericht gewünscht ist.
 - Verwende vorhandene Kotlin-Modelle, Decoder und Zustandsautomaten. Behalte Kotlin- und Protokollbezeichner auf Englisch und die bestehenden deutschen UI-Texte bei. Halte neue Wire-Logik unabhängig von Compose und prüfe Grenzwerte, unbekannte Frames und Fehlerpfade mit den vorhandenen Testmustern. Gib bei Firmwarefragen den tatsächlich geprüften Commit oder die Protokollversion an. `26079dea` ist die Referenz mehrerer früherer Sprints.
-- Halte die Oberfläche kompakt und zugänglich. Icon-Tabs haben Namen für Langdruck und Screenreader. Statusanzeigen dürfen den Chatbereich und die Scrollposition beim Einblenden nicht verschieben. Die neueste Chat-Seite folgt neuen Nachrichten, ältere Seiten und laufende Scrollgesten behalten ihren Anker. Kanäle und Privat haben getrennte Sortiereinstellungen, ungelesene Unterhaltungen stehen zuerst.
+- Halte die Oberfläche kompakt und zugänglich. Icon-Tabs haben Namen für Langdruck und Screenreader. Statusanzeigen dürfen den Chatbereich und die Scrollposition beim Einblenden nicht verschieben. Die neueste Chat-Seite folgt neuen Nachrichten, ältere Seiten und laufende Scrollgesten behalten ihren Anker. Kanäle, Privat und Roomserver haben getrennte Sortiereinstellungen, ungelesene Unterhaltungen stehen zuerst.
 - Der Nutzer hat nach dem R8-/Baseline-Profile-Vergleich die weitere Feature-Entwicklung priorisiert. Bei Änderungen an Listen bestehendes Paging, stabile Element-IDs und Hintergrundaufbereitung bewahren. Synthetische Scrollmessungen mit identischen Fixtures und vergleichbaren Displayeinstellungen ausführen. `docs/scroll-performance.md` und `docs/performance-comparison/` sollen lokal und ignoriert bleiben.
 - Berichte für den Sprint getrennt, welche Prüfungen im JVM-Test, in SQLite-Instrumentierung, mit simuliertem BLE, auf dem Moto G77 und über tatsächlichen LoRa-Funk gelaufen sind. Ein Build, eine Installation und ein App-Start sind jeweils eigene Prüfschritte.
 
@@ -33,6 +33,7 @@ PocketMonitor ist eine native Android-App für MeshCore-Companions. Sie verbinde
 - `CMD_SYNC_NEXT_MESSAGE` entnimmt Einträge aus der gemeinsamen RAM-Warteschlange der Firmware. `0x0A` als Antwort beendet den Abruf regulär. Vor dem nächsten Abruf wird der vorherige Eintrag lokal bestätigt. Ein schon vom Companion entfernter Eintrag kann bei Verbindungs- oder Prozessabbruch trotzdem verloren gehen. Details stehen in [docs/message-sync.md](docs/message-sync.md).
 - Der Warteschlangenabruf läuft ab BLE-ATT-MTU 176, wie beim Heltec V3 mit MeshCore v1.18.0. Unter MTU 179 bleiben Abrufantworten genau am ATT-Nutzdatenlimit (`MTU − 3`) wegen möglicher Kürzung nur im RX-Journal. Für vollständige 176-Byte-Frames sind MTU 179 oder TCP erforderlich.
 - Identifiziere einen Companion anhand des vollständigen öffentlichen Schlüssels aus `SELF_INFO`. Der Name dient der Anzeige, BLE-Adresse und TCP-Endpunkt dem Transport. Kanalverläufe folgen dem Schlüsselfingerabdruck über Slot- und Namenswechsel. Aktualisiere den aktiven Slotbestand auf Basis vollständiger Abfragen. Sende PM nur bei eindeutigem Sechs-Byte-Präfix und passendem vollständigem Kontaktschlüssel. Stelle unbekannte oder mehrdeutige Hops als Präfixe dar. Vergleiche die Präfixbreiten für normale Pfade (1–3 Bytes) und TRACE (eigenes Wire-Format) getrennt.
+- Roomserver-Anmeldung (MeshCore `26079dea`) verwendet `CMD_SEND_LOGIN` mit vollem Schlüssel. Die Firmware hat einen gemeinsamen Login-Slot und korreliert per Vier-Byte-Präfix. Bestätige erst nach Transportabschluss, passendem `SENT` und Login-Push mit passendem Sechs-Byte-Präfix. Room-Passwörter und die Anmeldung bleiben flüchtig. `CMD_LOGOUT` beendet den lokalen Companion-Verbindungszustand. Room-Beiträge nutzen den PM-Sendeweg, eine frische Companion-Uhrzeit und einen pro Room monotonen Wire-Zeitstempel. Ein Server-ACK bestätigt den Beitrag.
 - Der Kontakte-Tab liest Favoriten aus Bit 0 der Kontaktflags. Zum Ändern den Kontakt frisch anhand des vollständigen Schlüssels lesen und den vollständigen Frame mit geändertem Favoritenbit zurückschreiben. Die Firmware wählt beim Überschreiben den ältesten Kontakt ohne Favoritenbit.
 - Die Auto-Add-Maske (MeshCore ab Companion v1.12.0) enthält „Ältere löschen“ und vier Typfilter. Bit 0 von `manual_add_contacts` in `SELF_INFO` aktiviert die Typfilter. Ein kurzes `SET_OTHER_PARAMS` lässt die übrigen Parameter unberührt. Die optionale Hop-Grenze (ab Companion v1.14.0) ist auf dem Wire 0 für unbegrenzt oder tatsächliche Hop-Zahl plus 1. Beim Schreiben einzelner Maskenbits die übrigen Bits übernehmen und die Hop-Grenze auslassen.
 - Halte Firmware-Annahme, PM-ACK und lokale Gruppen-Repeats auseinander. Ein Gruppen-Repeat ist eine lokale RX-Beobachtung ohne Absenderauthentifizierung oder Zustellquittung. Ein empfangener Hop-Präfix belegt keine eindeutige physische Station. DISCOVER, TRACE, Adverts und erste Nachrichten-Sendeversuche brauchen eine bewusste Bedienaktion. Setze abgebrochene Sendevorgänge nach Neustart oder Wiederverbindung nicht automatisch fort. Bewahre den bestehenden PM-Retry-Pfad und seine ACK-Zuordnung.
@@ -44,7 +45,8 @@ PocketMonitor ist eine native Android-App für MeshCore-Companions. Sie verbinde
 - TRACE-Presets und Reihen sind nach vollständigem Companion-Schlüssel getrennt. Reihen speichern die Pfaddefinition als Kopie und haben eigene Versuchsdaten. Behalte die App-Sicherungen mit Schema 10 beim Lesen kompatibel.
 - Der Lesestatus liegt in SQLite (`message.unread`). `CompanionHistory.unreadConversations()` liefert die Markierungen nach Companion und Unterhaltung. Änderungen am Lesestatus müssen bei geänderten Zeilen die History-Revision erhöhen, damit die Oberfläche die Markierungen neu lädt.
 - Beim Öffnen einer Unterhaltung erfasst `CompanionHistory.messages()` mit `includeUnreadThrough = true` die höchste ungelesene Nachrichten-ID in `unreadThrough`. `markReadThrough()` erfasst damit auch ältere, noch nicht geladene Seiten und lässt spätere Eingänge ungelesen.
-- Die Sammelaktion markiert alle ungelesenen Kanalnachrichten der ausgewählten Companion-Historie in einem SQLite-Update. Sie erfasst auch archivierte Kanäle und unbekannte Slots. Der Filter überspringt Privatnachrichten anhand von `PRIVATE_ID_PREFIX` (`pm:`).
+- Die Sammelaktion markiert alle ungelesenen Kanalnachrichten der ausgewählten Companion-Historie in einem SQLite-Update. Sie erfasst auch archivierte Kanäle und unbekannte Slots. Der Filter überspringt Kontaktverläufe (`pm:`) und uneindeutige Room-Verläufe (`room:prefix:`).
+- Bekannte Roomserver behalten die vorhandene `pm:<Public Key>`-Historien-ID. `contact_type` ordnet sie dem Roomserver-Reiter zu. Bei signierten Room-Beiträgen ist das Vier-Byte-Absenderfeld ein Präfix. Ohne eindeutigen Room-Kontakt bleibt der Beitrag unter dem Sechs-Byte-Serverpräfix separat.
 - Beim Löschen eines archivierten Kanals bleiben die RX-Rohframes erhalten. `rx.message_discarded` verhindert, dass eine spätere Nachdecodierung den gelöschten Verlauf aus diesen Frames wiederherstellt. Das Entfernen vom Companion belässt den Verlauf im Archiv.
 - Die manuelle Bereinigung im Verbindungstab verwendet die jüngste lokale Empfangszeit bzw. die Sendezeit für alle Companion-Historien. Sie bewahrt die RX-Rohframes mit derselben Backfill-Sperre, verdichtet per `VACUUM` und kürzt das WAL per Checkpoint. Die Größenanzeige summiert DB-, WAL- und SHM-Datei.
 
@@ -66,6 +68,8 @@ Setze den SDK-Pfad über die lokale Entwicklungsumgebung oder `local.properties`
 ./gradlew :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
 ```
 
+Pflege Versionsname und steigenden Android-`versionCode` in `app/build.gradle.kts`. Der Verbindungstab liest beide aus `BuildConfig`. Gradle verwendet den Versionsnamen auch für den APK-Präfix `pocketmonitor-<Version>`, einschließlich der Instrumentierungs-APK.
+
 Der normale Release nutzt R8 und das eingecheckte `app/src/main/baseline-prof.txt`. `-PscrollBenchmark` baut die synthetische Debug-Fixture mit eigener App-ID `.scrollbenchmark`. `-PprofileRelease` baut den separat installierbaren und lokal debug-signierten Release `.profiling`. Für die synthetische Release-Fixture beide Flags verwenden. `tools/measure-scroll.sh` misst Scrollen über ADB. Reguläre APKs ohne diese Flags bauen.
 
 ## Datenbanktests
@@ -74,8 +78,8 @@ Der normale Release nutzt R8 und das eingecheckte `app/src/main/baseline-prof.tx
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/pocketmonitor-*-debug-androidTest.apk
 adb shell am instrument -w de.meshcore.pocketmonitor.test/de.meshcore.pocketmonitor.HistoryInstrumentation
 ```
 
@@ -83,5 +87,5 @@ Auf `PASS` in der Ausgabe prüfen. Erfolgreiches Bauen des Test-APKs bestätigt 
 
 ## Release auf dem Testgerät
 
-- `:app:assembleRelease` erzeugt `app-release-unsigned.apk`. Für Updates der bestehenden Testinstallation mit dem lokalen Android-Debugschlüssel signieren und das Zertifikat vorab mit der installierten APK abgleichen. Mit `adb install --no-streaming -r` aktualisieren, anschließend APK-Prüfsumme und Start der `MainActivity` auf dem Gerät prüfen.
+- `:app:assembleRelease` erzeugt `pocketmonitor-<Version>-release-unsigned.apk`. Für Updates der bestehenden Testinstallation mit dem lokalen Android-Debugschlüssel signieren und das Zertifikat vorab mit der installierten APK abgleichen. Mit `adb install --no-streaming -r` aktualisieren, anschließend APK-Prüfsumme und Start der `MainActivity` auf dem Gerät prüfen.
 - Das Testgerät ist das Moto G77. Bei mehreren ADB-Geräten das Ziel explizit auswählen. Bestimme die installierte APK mit `adb shell pm path de.meshcore.pocketmonitor`, hole sie mit `adb pull` und vergleiche mit `apksigner verify --print-certs` den SHA-256-Zertifikatsdigest. Signiere die Build-Ausgabe mit `apksigner sign` über den vorhandenen lokalen Keystore. Bei unterschiedlicher Signatur die Daten durch Beibehalten der vorhandenen Installation schützen. Vergleiche nach dem Update den APK-Dateihash und prüfe `adb shell am start -W -n de.meshcore.pocketmonitor/.MainActivity`. Zugangsdaten und lokale Geräteseriennummern bleiben außerhalb von Git.

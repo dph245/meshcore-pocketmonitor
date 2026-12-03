@@ -19,6 +19,7 @@ import androidx.lifecycle.viewModelScope
 import de.meshcore.pocketmonitor.protocol.ChannelDecoding
 import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.RadioChannel
+import de.meshcore.pocketmonitor.protocol.RoomServer
 import de.meshcore.pocketmonitor.protocol.RepeaterSort
 import de.meshcore.pocketmonitor.rx.CompanionHistory
 import de.meshcore.pocketmonitor.rx.DEFAULT_HISTORY_AGE_DAYS
@@ -90,6 +91,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     val groupSender = connection.groupSender
     val privateSender = connection.privateSender
     val privatePath = connection.privatePath
+    val roomMemberships = connection.roomMemberships
     val liveRepeaters = connection.liveRepeaters
     private val mutablePrivateOptionsRevision = MutableStateFlow(0L)
     val privateOptionsRevision = mutablePrivateOptionsRevision.asStateFlow()
@@ -106,6 +108,26 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     fun sendPrivate(session: String, companion: String, key: String, text: String,
                     options: PrivateRetryOptions, completed: (String?) -> Unit) {
         connection.sendPrivate(session, companion, key, text, options) { error ->
+            viewModelScope.launch { completed(error) }
+        }
+    }
+
+    fun loginRoom(session: String, key: String, password: String, completed: (String?) -> Unit) {
+        val command = RoomServer.login(key, password)
+        if (command == null) {
+            completed("Das Passwort darf höchstens 15 UTF-8-Bytes und keine Nullzeichen enthalten.")
+            return
+        }
+        manageCompanion(session, CompanionAction.LoginRoom(key, command)) { completed(it.exceptionOrNull()?.message) }
+    }
+
+    fun logoutRoom(session: String, key: String, completed: (String?) -> Unit) {
+        manageCompanion(session, CompanionAction.LogoutRoom(key)) { completed(it.exceptionOrNull()?.message) }
+    }
+
+    fun sendRoom(session: String, companion: String, key: String, text: String,
+                 options: PrivateRetryOptions, completed: (String?) -> Unit) {
+        connection.sendRoom(session, companion, key, text, options) { error ->
             viewModelScope.launch { completed(error) }
         }
     }
@@ -332,7 +354,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
 
     val historyRevision: Long get() = history.revision
 
-    fun unreadConversations() = history.unreadConversations()
+    fun unreadSnapshot() = history.unreadSnapshot()
 
     suspend fun markMessagesRead(companion: String, channel: String, ids: List<Long>) =
         withContext(Dispatchers.IO) { history.markRead(companion, channel, ids) }
@@ -340,22 +362,20 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     suspend fun markAllChannelMessagesRead(companion: String) =
         withContext(Dispatchers.IO) { history.markAllChannelMessagesRead(companion) }
 
-    fun historyChannels(companion: String, private: Boolean) = history.channels(companion, private = private)
+    fun historyChannels(companion: String, kind: ConversationKind) =
+        history.channels(companion, private = kind == ConversationKind.PRIVATE, rooms = kind == ConversationKind.ROOM)
 
     suspend fun deleteArchivedChannel(companion: String, identity: String) =
         withContext(Dispatchers.IO) { history.deleteArchivedChannel(companion, identity) }
 
-    fun conversationOrder(privateMessages: Boolean): ConversationOrder {
-        val saved = preferences.getString(conversationOrderKey(privateMessages), null)
+    fun conversationOrder(kind: ConversationKind): ConversationOrder {
+        val saved = preferences.getString(kind.orderKey, null)
         return ConversationOrder.entries.firstOrNull { it.name == saved } ?: ConversationOrder.ALPHABETICAL
     }
 
-    fun saveConversationOrder(privateMessages: Boolean, order: ConversationOrder) {
-        preferences.edit { putString(conversationOrderKey(privateMessages), order.name) }
+    fun saveConversationOrder(kind: ConversationKind, order: ConversationOrder) {
+        preferences.edit { putString(kind.orderKey, order.name) }
     }
-
-    private fun conversationOrderKey(privateMessages: Boolean): String =
-        if (privateMessages) "private_order" else "channel_order"
 
     fun privateRetryOptions(companion: String, contact: String): PrivateRetryOptions {
         val key = privateRetryKey(companion, contact)

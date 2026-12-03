@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import de.meshcore.pocketmonitor.BuildConfig
 import de.meshcore.pocketmonitor.R
 import de.meshcore.pocketmonitor.rx.PRIVATE_ID_PREFIX
 import de.meshcore.pocketmonitor.tcp.TcpEndpoint
@@ -125,6 +126,7 @@ internal fun MonitorScreen(
     var selectedDiscoverTag by rememberSaveable { mutableStateOf<Long?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var unread by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var unreadRooms by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     LaunchedEffect(model, lifecycle, historyReady) {
         if (!historyReady) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -133,7 +135,9 @@ internal fun MonitorScreen(
                 val current = model.historyRevision
                 if (revision != current) {
                     try {
-                        unread = withContext(Dispatchers.IO) { model.unreadConversations() }
+                        val (all, rooms) = withContext(Dispatchers.IO) { model.unreadSnapshot() }
+                        unread = all
+                        unreadRooms = rooms
                         revision = current
                     } catch (_: SQLiteException) {
                         // Keep the last snapshot and retry on the next poll.
@@ -144,6 +148,7 @@ internal fun MonitorScreen(
         }
     }
     val unreadHere = unread[companion].orEmpty()
+    val unreadRoomHere = unreadRooms[companion].orEmpty()
     val editingMessage = selectedTab == 2 && WindowInsets.isImeVisible
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
         if (backupOpen) {
@@ -177,6 +182,10 @@ internal fun MonitorScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("MeshCore PocketMonitor", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Version ${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         Text(
                             connection.message,
                             color = if (connection.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
@@ -290,25 +299,28 @@ internal fun MonitorScreen(
                             Modifier.weight(1f))
                     }
                 } else if (selectedTab == 2) {
+                    val conversationKind = ConversationKind.entries[messageTab]
                     val syncStatus = "Nachrichten werden abgeglichen …".takeIf { connection.syncingMessages }
                     IconTabRow(
                         messageTab, { messageTab = it },
                         listOf(
-                            MonitorTab("Kanäle", R.drawable.ic_tab_channels,
-                                unreadHere.any { !it.startsWith(PRIVATE_ID_PREFIX) },
+                            MonitorTab(ConversationKind.CHANNEL.title, R.drawable.ic_tab_channels,
+                                unreadHere.any { !it.startsWith(PRIVATE_ID_PREFIX) && it !in unreadRoomHere },
                                 progressDescription = syncStatus.takeIf { messageTab == 0 }),
-                            MonitorTab("Privat", R.drawable.ic_tab_private,
-                                unreadHere.any { it.startsWith(PRIVATE_ID_PREFIX) },
+                            MonitorTab(ConversationKind.PRIVATE.title, R.drawable.ic_tab_private,
+                                unreadHere.any { it.startsWith(PRIVATE_ID_PREFIX) && it !in unreadRoomHere },
                                 progressDescription = syncStatus.takeIf { messageTab == 1 }),
+                            MonitorTab(ConversationKind.ROOM.title, R.drawable.ic_tab_room, unreadRoomHere.isNotEmpty(),
+                                progressDescription = syncStatus.takeIf { messageTab == 2 }),
                         ),
                         Modifier.align(Alignment.CenterHorizontally),
                     )
                     connection.messageSyncError?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
-                    tabState.SaveableStateProvider(if (messageTab == 0) "channels" else "private") {
+                    tabState.SaveableStateProvider(conversationKind.stateKey) {
                         ChannelView(model, companion, connection.channelError.takeIf { messageTab == 0 },
-                            Modifier.weight(1f), privateMessages = messageTab == 1, unread = unreadHere,
+                            Modifier.weight(1f), kind = conversationKind, unread = unreadHere,
                             channelManagement = connection.channelManagement)
                     }
                 } else if (selectedTab == 4) {

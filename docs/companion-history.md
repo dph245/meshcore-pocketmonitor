@@ -55,7 +55,7 @@ Live-Funk-p95 schwankte im ersten Durchgang zwischen 10 und 15 ms vorher und 10 
 ```bash
 ./gradlew --offline testDebugUnitTest assembleDebug lintDebug assembleRelease
 ./gradlew --offline assembleDebug assembleDebugAndroidTest -PscrollBenchmark
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/pocketmonitor-*-debug-androidTest.apk
 adb shell am instrument -w de.meshcore.pocketmonitor.scrollbenchmark.test/de.meshcore.pocketmonitor.HistoryInstrumentation
 ```

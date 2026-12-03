@@ -44,6 +44,8 @@ internal data class DecodedMessage(
 internal data class HistoryCleanup(val deletedMessages: Int, val compacted: Boolean)
 
 internal const val PRIVATE_ID_PREFIX = "pm:"
+internal const val UNKNOWN_ROOM_ID_PREFIX = "room:prefix:"
+private const val ROOM_TX_PREFIX = "tx:room:"
 
 internal const val LIVE_PAGE_SIZE = 500
 internal const val CHAT_PAGE_SIZE = 200
@@ -168,7 +170,9 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         changes.incrementAndGet()
     }
 
-    fun channels(companion: String, currentOnly: Boolean = false, private: Boolean = false): List<HistoryChannel> {
+    fun channels(
+        companion: String, currentOnly: Boolean = false, private: Boolean = false, rooms: Boolean = false,
+    ): List<HistoryChannel> {
         val visible = if (currentOnly) "slot IS NOT NULL" else """
             (slot IS NOT NULL OR EXISTS (
                 SELECT 1 FROM message WHERE message.companion = channel.companion AND message.channel = channel.identity
@@ -179,11 +183,16 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
               AND message.channel = channel.identity AND substr(comparison, 1, 3) <> 'tx:'
               ORDER BY id DESC LIMIT 1)
         """
-        val contactFilter = if (private) "AND ${visibleConversation("channel.companion", "channel.identity")}" else ""
+        val roomFilter = roomConversation("channel.companion", "channel.identity")
+        val category = when {
+            rooms -> roomFilter
+            private -> "identity LIKE '${PRIVATE_ID_PREFIX}%' AND NOT ($roomFilter) AND " +
+                visibleConversation("channel.companion", "channel.identity")
+            else -> channelConversation("identity")
+        }
         return db.rawQuery("""
             SELECT identity, name, slot, $lastIncoming FROM channel WHERE companion = ? AND $visible
-                AND identity ${if (private) "LIKE" else "NOT LIKE"} '${PRIVATE_ID_PREFIX}%'
-                $contactFilter
+                AND $category
             ORDER BY slot IS NULL, slot, name, identity
         """, arrayOf(companion)).use { cursor ->
             cursor.collect {
@@ -194,7 +203,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
     }
 
     fun deleteArchivedChannel(companion: String, identity: String): Boolean {
-        if (identity.startsWith(PRIVATE_ID_PREFIX)) return false
+        if (identity.startsWith(PRIVATE_ID_PREFIX) || identity.startsWith(UNKNOWN_ROOM_ID_PREFIX)) return false
         val database = db
         val args = arrayOf(companion, identity)
         val deleted = database.inTransaction {
@@ -244,23 +253,39 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         changes.incrementAndGet()
     }
 
-    fun beginPrivate(companion: String, contact: CompanionContact, text: String, now: Long): Pair<Long, Long> {
+    fun beginPrivate(
+        companion: String, contact: CompanionContact, text: String, now: Long, roomClock: Long? = null,
+    ): Pair<Long, Long> {
         val database = db
         val send = database.inTransaction {
-            val wireTime = GroupHistory(database).wireTime(companion, now)
             val channel = HistoryChannel(PRIVATE_ID_PREFIX + contact.publicKey,
                 contact.name.ifBlank { contact.publicKey.take(12) }, null)
+            val wireTime = if (roomClock == null) GroupHistory(database).wireTime(companion, now) else {
+                // Room servers treat equal timestamps as retries. Keep their clock separate from phone time.
+                val previous = database.rawQuery(
+                    """SELECT MAX(CAST(substr(comparison, ${ROOM_TX_PREFIX.length + 1}) AS INTEGER)) FROM message
+                       WHERE companion = ? AND channel = ? AND comparison LIKE '${ROOM_TX_PREFIX}%'""",
+                    arrayOf(companion, channel.identity),
+                ).use {
+                    check(it.moveToFirst())
+                    it.getLong(0)
+                }
+                maxOf(roomClock, previous) + 1
+            }
+            if (roomClock != null) require(wireTime in 0..UInt.MAX_VALUE.toLong())
             insertChannel(database, companion, channel)
             val id = database.insertOrThrow("message", null, ContentValues().apply {
                 put("companion", companion)
                 put("channel", channel.identity)
-                put("comparison", "tx:${java.util.UUID.randomUUID()}")
+                put("comparison", if (roomClock == null) "tx:${java.util.UUID.randomUUID()}" else "$ROOM_TX_PREFIX$wireTime")
                 put("sent_at", now / 1000)
                 put("body", text)
             })
             database.execSQL("INSERT INTO private_send (message_id, created_at, status, attempts) VALUES (?, ?, ?, 0)",
                 arrayOf<Any>(id, now, PrivateSendStatus.WAITING.name))
-            database.execSQL("UPDATE companion SET group_wire_time = ? WHERE id = ?", arrayOf<Any>(wireTime, companion))
+            if (roomClock == null) database.execSQL(
+                "UPDATE companion SET group_wire_time = ? WHERE id = ?", arrayOf<Any>(wireTime, companion),
+            )
             id to wireTime
         }
         changes.incrementAndGet()
@@ -369,17 +394,23 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         return JournalSnapshot(companion, count, raw.rows, radio.rows, error, raw.hasOlder, radio.hasOlder, revision, before)
     }
 
-    fun unreadConversations(): Map<String, Set<String>> {
-        val result = mutableMapOf<String, MutableSet<String>>()
+    fun unreadConversations(): Map<String, Set<String>> = unreadSnapshot().first
+
+    fun unreadSnapshot(): Pair<Map<String, Set<String>>, Map<String, Set<String>>> {
+        val all = mutableMapOf<String, MutableSet<String>>()
+        val rooms = mutableMapOf<String, MutableSet<String>>()
         db.rawQuery("""
-            SELECT DISTINCT companion, channel FROM message
-            WHERE unread = 1 AND ${visibleConversation("message.companion", "message.channel")}
+            SELECT DISTINCT companion, channel, ${roomConversation("message.companion", "message.channel")}
+            FROM message WHERE unread = 1 AND ${visibleConversation("message.companion", "message.channel")}
         """, null).use { cursor ->
             while (cursor.moveToNext()) {
-                result.getOrPut(cursor.getString(0)) { mutableSetOf() }.add(cursor.getString(1))
+                val companion = cursor.getString(0)
+                val channel = cursor.getString(1)
+                all.getOrPut(companion) { mutableSetOf() }.add(channel)
+                if (cursor.getInt(2) != 0) rooms.getOrPut(companion) { mutableSetOf() }.add(channel)
             }
         }
-        return result
+        return all to rooms
     }
 
     fun newestMessageId(): Long =
@@ -396,9 +427,20 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         ($identity NOT LIKE '${PRIVATE_ID_PREFIX}%' OR NOT EXISTS (
             SELECT 1 FROM contact_type WHERE contact_type.companion = $companion
                 AND public_key = substr($identity, ${PRIVATE_ID_PREFIX.length + 1})
-                AND type IN (${CompanionContact.TYPE_REPEATER}, ${CompanionContact.TYPE_ROOM_SERVER})
+                AND type = ${CompanionContact.TYPE_REPEATER}
         ))
     """
+
+    private fun roomConversation(companion: String, identity: String): String = """
+        ($identity LIKE '${UNKNOWN_ROOM_ID_PREFIX}%' OR ($identity LIKE '${PRIVATE_ID_PREFIX}%' AND EXISTS (
+            SELECT 1 FROM contact_type WHERE contact_type.companion = $companion
+                AND public_key = substr($identity, ${PRIVATE_ID_PREFIX.length + 1})
+                AND type = ${CompanionContact.TYPE_ROOM_SERVER}
+        )))
+    """
+
+    private fun channelConversation(identity: String): String =
+        "$identity NOT LIKE '${PRIVATE_ID_PREFIX}%' AND $identity NOT LIKE '${UNKNOWN_ROOM_ID_PREFIX}%'"
 
     fun markRead(companion: String, channel: String, ids: List<Long>) {
         if (ids.isEmpty()) return
@@ -418,7 +460,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
 
     fun markAllChannelMessagesRead(companion: String) {
         val changed = db.update("message", ContentValues().apply { put("unread", 0) },
-            "companion = ? AND unread = 1 AND channel NOT LIKE '${PRIVATE_ID_PREFIX}%'",
+            "companion = ? AND unread = 1 AND ${channelConversation("channel")}",
             arrayOf(companion))
         if (changed > 0) changes.incrementAndGet()
     }
@@ -617,11 +659,19 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                 linkMessage(database, companion, id, channel, sender, time, body, comparison, existing)
             }
             is MessageAddress.Contact -> {
-                val contact = contactsByPrefix[address.prefix]?.singleOrNull()
-                val identity = if (contact == null) "prefix:${address.prefix}" else contact.publicKey
-                val name = contact?.name?.takeIf { it.isNotBlank() } ?: "Unbekannt · ${address.prefix}"
-                val channel = HistoryChannel(PRIVATE_ID_PREFIX + identity, name, null)
-                val sender = queued.signedSenderPrefix?.let { "Absenderpräfix ${it}" } ?: name
+                val signedPrefix = queued.signedSenderPrefix
+                val contact = contactsByPrefix[address.prefix]?.singleOrNull()?.takeIf {
+                    signedPrefix == null || it.type == CompanionContact.TYPE_ROOM_SERVER
+                }
+                val identity = when {
+                    contact != null -> PRIVATE_ID_PREFIX + contact.publicKey
+                    signedPrefix != null -> UNKNOWN_ROOM_ID_PREFIX + address.prefix
+                    else -> "${PRIVATE_ID_PREFIX}prefix:${address.prefix}"
+                }
+                val name = contact?.name?.takeIf { it.isNotBlank() } ?: if (signedPrefix == null) "Unbekannt · ${address.prefix}"
+                    else "Unbekannter Roomserver · ${address.prefix}"
+                val channel = HistoryChannel(identity, name, null)
+                val sender = signedPrefix?.let { "Absenderpräfix $it" } ?: name
                 linkMessage(database, companion, id, channel, sender, time, queued.text,
                     queuedComparison(time, queued.text, queued.signedSenderPrefix))
                 if (contact != null) database.execSQL("UPDATE channel SET name = ? WHERE companion = ? AND identity = ?",

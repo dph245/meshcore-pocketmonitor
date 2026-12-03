@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val pocketMonitorVersion = "0.2.0"
+
+base {
+    archivesName.set("pocketmonitor-$pocketMonitorVersion")
+}
+
 android {
     namespace = "de.meshcore.pocketmonitor"
     compileSdk = 36
@@ -11,11 +18,14 @@ android {
         applicationId = "de.meshcore.pocketmonitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = pocketMonitorVersion
         testInstrumentationRunner = "de.meshcore.pocketmonitor.HistoryInstrumentation"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     buildTypes {
         release {
             isMinifyEnabled = true

@@ -22,6 +22,9 @@ import de.meshcore.pocketmonitor.backup.SetupRestoreResult
 import de.meshcore.pocketmonitor.protocol.GroupSend
 import de.meshcore.pocketmonitor.protocol.GroupSendStatus
 import de.meshcore.pocketmonitor.protocol.PrivateRetry
+import de.meshcore.pocketmonitor.protocol.RoomAccess
+import de.meshcore.pocketmonitor.protocol.RoomLoginExchange
+import de.meshcore.pocketmonitor.protocol.RoomServer
 import de.meshcore.pocketmonitor.protocol.PrivateRetryOptions
 import de.meshcore.pocketmonitor.protocol.PrivateRoute
 import de.meshcore.pocketmonitor.protocol.PrivateSend
@@ -190,8 +193,13 @@ internal data class PrivateSender(
     val busy: Boolean,
 )
 
+internal data class RoomMembership(
+    val pending: Boolean = false, val access: RoomAccess? = null, val error: String? = null,
+)
+
 private class PrivateTransmission(
     val id: Long, val key: String, val wireTime: Long, val text: ByteArray, val options: PrivateRetryOptions,
+    val room: Boolean,
 ) {
     val retry = PrivateRetry(options)
     var status = PrivateSendStatus.WAITING
@@ -250,6 +258,8 @@ internal class CompanionConnection(private val context: Context, private val his
     val groupSender = mutableGroupSender.asStateFlow()
     private val mutablePrivateSender = MutableStateFlow<PrivateSender?>(null)
     val privateSender = mutablePrivateSender.asStateFlow()
+    private val mutableRoomMemberships = MutableStateFlow<Map<String, RoomMembership>>(emptyMap())
+    val roomMemberships = mutableRoomMemberships.asStateFlow()
     private val mutablePrivatePath = MutableStateFlow<PrivatePathSnapshot?>(null)
     val privatePath = mutablePrivatePath.asStateFlow()
     private val mutableLiveRepeaters = MutableStateFlow<LiveRepeaterSnapshot?>(null)
@@ -450,6 +460,22 @@ internal class CompanionConnection(private val context: Context, private val his
         }
     }
 
+    fun sendRoom(session: String, companion: String, key: String, text: String,
+                 options: PrivateRetryOptions, completed: (String?) -> Unit) {
+        handler.post {
+            val connection = current
+            if (connection == null) {
+                completed("Companion ist getrennt.")
+                return@post
+            }
+            connection.manage(session, CompanionAction.ReadRoomClock(key)) { result ->
+                val clock = result.getOrNull()?.toLongOrNull()
+                if (clock == null) completed(result.exceptionOrNull()?.message ?: "Companion-Uhrzeit fehlt.")
+                else connection.sendPrivate(session, companion, key, text, options, completed, roomClock = clock)
+            }
+        }
+    }
+
     fun sendGroup(session: String, companion: String, channel: String, text: String, scope: String,
                   completed: (String?) -> Unit) {
         handler.post {
@@ -470,6 +496,9 @@ internal class CompanionConnection(private val context: Context, private val his
         private var otherParams: CompanionOtherParams? = null
         private var gps = CompanionGps.UNKNOWN
         private var group: GroupTransaction? = null
+        private var roomLogin: RoomLoginExchange? = null
+        private var roomLoginTimeout: Runnable? = null
+        private val unconfirmedRoomLoginPrefixes = mutableSetOf<String>()
         private var privateTx: PrivateTransmission? = null
         private var privateCommand: PrivateCommand? = null
         private var watchedPrivateKey: String? = null
@@ -831,6 +860,10 @@ internal class CompanionConnection(private val context: Context, private val his
                 val updatedPath = PrivateSend.pathUpdatedKey(frame.bytes)
                 if (updatedPath != null) queuePrivatePathRefresh(updatedPath)
                 receivePrivatePush(frame, updatedPath)
+                if (frame.code == 0x85 || frame.code == 0x86) {
+                    roomLogin?.receive(frame.bytes)
+                    roomLoginProgress()
+                }
                 if (frame.code == QueuedMessage.WAITING && frame.bytes.size == 1) {
                     messagesWaiting = true
                     handler.post(resumeMessageSync)
@@ -1375,6 +1408,42 @@ internal class CompanionConnection(private val context: Context, private val his
             sendableContacts = contactsByPrefix.entries.mapNotNull { (prefix, matches) ->
                 matches.singleOrNull()?.takeUnless { prefix in stalePrivatePrefixes }
             }
+            val rooms = sendableContacts.filter { it.type == CompanionContact.TYPE_ROOM_SERVER }
+            roomLogin?.let { login ->
+                if (rooms.none { it.publicKey == login.key } || !uniqueLoginPrefix(login.key)) {
+                    unconfirmedRoomLoginPrefixes.add(login.key.take(8))
+                    finishRoomLogin()
+                }
+            }
+            mutableRoomMemberships.value = mutableRoomMemberships.value.filterKeys { key ->
+                rooms.any { it.publicKey == key }
+            }
+        }
+
+        private fun uniqueLoginPrefix(key: String): Boolean =
+            contactsByPrefix.values.asSequence().flatten().count { it.publicKey.startsWith(key.take(8)) } == 1
+
+        private fun validRoom(key: String): Boolean =
+            privateContact(key)?.type == CompanionContact.TYPE_ROOM_SERVER
+
+        private fun roomAccess(key: String): RoomAccess? = mutableRoomMemberships.value[key]?.access
+
+        private fun roomMembership(key: String, membership: RoomMembership) {
+            mutableRoomMemberships.value = mutableRoomMemberships.value + (key to membership)
+        }
+
+        private fun finishRoomLogin(membership: RoomMembership = RoomMembership()) {
+            val exchange = roomLogin ?: return
+            roomLogin = null
+            roomLoginTimeout?.let(handler::removeCallbacks)
+            roomLoginTimeout = null
+            roomMembership(exchange.key, membership)
+        }
+
+        private fun roomLoginProgress() {
+            val reply = roomLogin?.result ?: return
+            finishRoomLogin(RoomMembership(access = reply.access,
+                error = "Anmeldung vom Roomserver abgelehnt.".takeIf { reply.access == null }))
         }
 
         private fun privateContact(key: String): CompanionContact? =
@@ -1555,6 +1624,18 @@ internal class CompanionConnection(private val context: Context, private val his
                 !transportReady || state.management?.session != session -> "Companion ist nicht mehr verbunden."
                 commandChannelUncertain -> "Companion erneut verbinden."
                 commandBusy() || privateTx != null -> "Bitte den laufenden Companion-Vorgang abwarten."
+                action is CompanionAction.LoginRoom && (!validRoom(action.key) || !uniqueLoginPrefix(action.key)) ->
+                    "Roomserver ist im Kontaktbuch nicht eindeutig."
+                action is CompanionAction.LoginRoom && roomLogin != null -> "Eine Roomserver-Anmeldung läuft bereits."
+                action is CompanionAction.LoginRoom && action.key.take(8) in unconfirmedRoomLoginPrefixes ->
+                    "Vor einem neuen Anmeldeversuch den Companion erneut verbinden."
+                action is CompanionAction.LoginRoom && action.command.size > mtu - 3 -> "BLE-MTU für die Anmeldung zu klein."
+                action is CompanionAction.LoginRoom && history.groupScopeDirty(checkNotNull(journalName)) ->
+                    "Flood-Scope unbestätigt. Companion erneut verbinden."
+                action is CompanionAction.LogoutRoom && roomLogin?.key == action.key -> "Die Anmeldung läuft noch."
+                action is CompanionAction.LogoutRoom && !validRoom(action.key) -> "Roomserver ist nicht verfügbar."
+                action is CompanionAction.ReadRoomClock && (!validRoom(action.key) || roomAccess(action.key) != RoomAccess.READ_WRITE) ->
+                    "Für den Versand mit Schreibberechtigung am Roomserver anmelden."
                 action is CompanionAction.ResetPrivatePath && privateContact(action.key) == null ->
                     "Kontakt ist auf diesem Companion nicht verfügbar."
                 action is CompanionAction.SetScope && !scopeReadable -> "Standard-Scope konnte nicht gelesen werden."
@@ -1615,6 +1696,9 @@ internal class CompanionConnection(private val context: Context, private val his
                     readAutoAddConfig()
                     return@guarded
                 }
+                is CompanionAction.LoginRoom -> action.command
+                is CompanionAction.LogoutRoom -> RoomServer.logout(action.key)
+                is CompanionAction.ReadRoomClock -> RoomServer.readTime
                 is CompanionAction.ResetPrivatePath -> PrivateSend.resetPath(action.key)
                 is CompanionAction.RunCli -> CompanionManagement.cliCommand(
                     action.text, checkNotNull(prefix), CompanionManagement.cliTextLimit(mtu),
@@ -1646,6 +1730,12 @@ internal class CompanionConnection(private val context: Context, private val his
                 }
                 is CompanionAction.RunCli ->
                     writeManagement(CompanionRead(command, CompanionManagement.CLI_REPLY))
+                is CompanionAction.LoginRoom -> {
+                    roomLogin = RoomLoginExchange(action.key)
+                    roomMembership(action.key, RoomMembership(pending = true))
+                    writeManagement(CompanionRead(command, PrivateSend.SENT))
+                }
+                is CompanionAction.ReadRoomClock -> writeManagement(CompanionRead(command, RoomServer.TIME_REPLY))
                 CompanionAction.Reboot -> writeManagement(CompanionRead(command, responseCode = null))
                 else -> writeManagement(CompanionRead(command, CompanionProtocol.OK))
             }
@@ -1744,6 +1834,37 @@ internal class CompanionConnection(private val context: Context, private val his
             }
             when (val action = tx.action) {
                 CompanionAction.Reboot -> Unit // Explicit rejections are handled above.
+                is CompanionAction.LoginRoom -> {
+                    val exchange = roomLogin
+                    if (exchange == null) {
+                        finishManagement(error = "Roomserver-Kontakt hat sich geändert.")
+                        return
+                    }
+                    val receipt = exchange.accept(frame)
+                    if (receipt == null) {
+                        finishManagement(error = "Ungültige Companion-Antwort auf die Roomserver-Anmeldung.", uncertain = true)
+                        return
+                    }
+                    roomLoginTimeout = Runnable {
+                        // A late push has only a key prefix. Reusing the prefix here could accept it for a new login.
+                        unconfirmedRoomLoginPrefixes.add(action.key.take(8))
+                        finishRoomLogin(RoomMembership(error = "Keine Anmeldebestätigung. Companion erneut verbinden."))
+                    }.also { handler.postDelayed(it, receipt.waitMs) }
+                    roomLoginProgress()
+                    finishManagement()
+                }
+                is CompanionAction.LogoutRoom -> {
+                    if (code == CompanionProtocol.OK && frame.size == 1) {
+                        if (roomLogin?.key == action.key) finishRoomLogin()
+                        roomMembership(action.key, RoomMembership())
+                        finishManagement()
+                    } else finishManagement(error = "Abmeldung vom Companion unbestätigt.", uncertain = true)
+                }
+                is CompanionAction.ReadRoomClock -> {
+                    val seconds = RoomServer.clock(frame)
+                    if (seconds == null) finishManagement(error = "Ungültige Companion-Uhrzeit.")
+                    else finishManagement(output = seconds.toString())
+                }
                 CompanionAction.ReadLocationSettings -> {
                     if (reply.command[0].toInt() == Command.APP_START.code) {
                         updateFromSelfInfo(frame)
@@ -2029,6 +2150,11 @@ internal class CompanionConnection(private val context: Context, private val his
             val tx = management ?: return
             management = null
             clearTimeout()
+            val action = tx.action
+            if (action is CompanionAction.LoginRoom && error != null && roomLogin?.key == action.key) {
+                finishRoomLogin()
+            }
+            if (action is CompanionAction.LogoutRoom && uncertain) roomMembership(action.key, RoomMembership())
             if (uncertain) {
                 commandChannelUncertain = true
                 if (tx.action is CompanionAction.SetScope) updateDefaultScope(null)
@@ -2046,17 +2172,20 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         fun sendPrivate(session: String, companion: String, key: String, text: String,
-                        options: PrivateRetryOptions, completed: (String?) -> Unit) = guarded {
+                        options: PrivateRetryOptions, completed: (String?) -> Unit, roomClock: Long? = null) = guarded {
+            val room = roomClock != null
             val sender = mutablePrivateSender.value
             val contact = privateContact(key)
             if (sender == null || sender.session != session || sender.companion != companion ||
-                contact == null || privateTx != null || commandBusy() || commandChannelUncertain
+                contact == null || !canSendContact(contact, room) || privateTx != null ||
+                commandBusy() || commandChannelUncertain
             ) {
                 completed("Kontakt oder Companion derzeit nicht sendebereit.")
                 return@guarded
             }
             val bytes = GroupSend.textBytes(text)
-            if (bytes == null || bytes.size > sender.textLimit) {
+            val limit = if (room) RoomServer.textLimit(mtu) else sender.textLimit
+            if (bytes == null || bytes.size > limit) {
                 completed("Text ist leer, ungültig oder zu lang.")
                 return@guarded
             }
@@ -2072,18 +2201,30 @@ internal class CompanionConnection(private val context: Context, private val his
                 completed("Pfadeinstellung oder Flood-Scope wird von diesem Companion nicht unterstützt.")
                 return@guarded
             }
+            val (id, timestamp) = try {
+                history.beginPrivate(companion, contact, text, System.currentTimeMillis(), roomClock)
+            } catch (_: IllegalArgumentException) {
+                completed("Zeitstempel liegt außerhalb des MeshCore-Bereichs.")
+                return@guarded
+            } catch (_: SQLiteException) {
+                completed("Nachricht konnte nicht gespeichert werden.")
+                return@guarded
+            }
+            val tx = PrivateTransmission(id, key, timestamp, bytes, options, room)
+            privateTx = tx
+            publishCommandState()
+            completed(null)
             try {
-                val (id, timestamp) = history.beginPrivate(companion, contact, text, System.currentTimeMillis())
-                val tx = PrivateTransmission(id, key, timestamp, bytes, options)
-                privateTx = tx
-                publishCommandState()
-                completed(null)
                 advancePrivate(tx)
             } catch (_: SQLiteException) {
-                if (privateTx == null) completed("Private Nachricht konnte nicht gespeichert werden.")
-                else finish("PM-Sendestatus konnte nicht gespeichert werden.", error = true)
+                finish("Sendestatus konnte nicht gespeichert werden.", error = true)
             }
         }
+
+        private fun canSendContact(contact: CompanionContact, room: Boolean): Boolean =
+            if (room) contact.type == CompanionContact.TYPE_ROOM_SERVER &&
+                roomAccess(contact.publicKey) == RoomAccess.READ_WRITE
+            else contact.isPrivateMessageContact
 
         private fun advancePrivate(tx: PrivateTransmission) {
             if (privateTx !== tx) return
@@ -2096,7 +2237,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 schedulePrivate(tx, 500)
                 return
             }
-            if (privateContact(tx.key) == null) {
+            if (privateContact(tx.key)?.let { canSendContact(it, tx.room) } != true) {
                 completePrivate(tx, if (tx.retry.attempt == 0) PrivateSendStatus.FAILED else PrivateSendStatus.UNKNOWN)
                 return
             }
@@ -2929,6 +3070,8 @@ internal class CompanionConnection(private val context: Context, private val his
             mutableLiveRepeaters.value = null
             mutableGroupSender.value = null
             mutablePrivateSender.value = null
+            finishRoomLogin()
+            mutableRoomMemberships.value = emptyMap()
             mutablePrivatePath.value = null
             handler.removeCallbacks(refreshPrivatePath)
             clearPrivateCommand()

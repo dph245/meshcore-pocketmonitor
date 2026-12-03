@@ -107,7 +107,7 @@ class HistoryInstrumentation : Instrumentation() {
                 }
             }
             val checks = if (traceBle) "Simulated BLE GATT disconnect, persistence and no TRACE resumption on reconnect"
-            else "SQLite reopen, companion isolation, slots, archive deletion, storage cleanup, deduplication, retention, radio retention, legacy import, queue synchronization, bulk channel read, private RX and TX, group send, repeats, migration, paging, encrypted backup restore, simulated TCP setup, TRACE presets, migration and simulated TRACE series"
+            else "SQLite reopen, companion isolation, slots, archive deletion, storage cleanup, deduplication, retention, radio retention, legacy import, queue synchronization, bulk channel read, private and room history, group send, repeats, migration, paging, encrypted backup restore, simulated TCP setup, TRACE presets, migration and simulated TRACE series"
             result.putString("stream", "\nPASS: $checks\n")
             Activity.RESULT_OK
         } catch (e: Throwable) {
@@ -139,7 +139,7 @@ class HistoryInstrumentation : Instrumentation() {
                 val conversation = context.getSharedPreferences("conversation_preferences", Context.MODE_PRIVATE)
                 val routes = context.getSharedPreferences("installed_private_routes", Context.MODE_PRIVATE)
                 val live = context.getSharedPreferences("live_preferences", Context.MODE_PRIVATE)
-                check(conversation.edit().putString("channel_order", "RECENT").commit())
+                check(conversation.edit().putString("channel_order", "RECENT").putString("room_order", "RECENT").commit())
                 check(routes.edit().putStringSet("synthetic-route", setOf("test-hop")).commit())
                 check(live.edit().putInt(RADIO_RETENTION_DAYS_KEY, 7).commit())
                 history.register(id, "Gesichert", now)
@@ -175,6 +175,7 @@ class HistoryInstrumentation : Instrumentation() {
                     it.count == 1L && it.newestFirst.single().frame.bytes.contentEquals(publicFrame)
                 })
                 check(conversation.getString("channel_order", null) == "RECENT")
+                check(conversation.getString("room_order", null) == "RECENT")
                 check(routes.getStringSet("synthetic-route", null) == setOf("test-hop"))
                 check(live.getInt(RADIO_RETENTION_DAYS_KEY, 30) == 7)
 
@@ -609,14 +610,39 @@ class HistoryInstrumentation : Instrumentation() {
                         history.appendQueued(other, "other-filter", Received(1, RxFrame(now, frame)), emptyList(), byPrefix)
                     }
                 }
+                val post = "10f40000${room.publicKey.take(12)}ff0201020304c001cafe".hexToByteArray() +
+                    "Room-Beitrag".encodeToByteArray()
+                for (ordinal in 4L..5L) {
+                    history.appendQueued(id, "filter", Received(ordinal, RxFrame(now, post)), emptyList(), byPrefix)
+                }
+                history.appendQueued(other, "other-filter", Received(2, RxFrame(now, post)), emptyList(), emptyMap())
+                val (sent, firstTime) = history.beginPrivate(id, room, "Antwort", now, roomClock = 100)
+                check(firstTime == 101L)
+                history.updatePrivate(sent, PrivateSendStatus.ACKNOWLEDGED)
+                val (_, nextTime) = history.beginPrivate(id, room, "Zweiter Beitrag", now, roomClock = 100)
+                check(nextTime == 102L)
             }
             HistoryDatabase(targetContext, file).use { db ->
                 val history = CompanionHistory(db)
                 check(history.channels(id, private = true).single().identity == "pm:${client.publicKey}")
                 check(history.channels(other, private = true).single().identity == "pm:${repeater.publicKey}")
-                check(history.unreadConversations()[id] == setOf("pm:${client.publicKey}"))
+                val roomId = "pm:${room.publicKey}"
+                val unknownRoomId = "room:prefix:${room.publicKey.take(12)}"
+                check(history.channels(id, rooms = true).single().identity == roomId)
+                check(history.channels(other, rooms = true).single().identity == unknownRoomId)
+                check(history.channels(other).isEmpty())
+                check(history.unreadSnapshot().second == mapOf(id to setOf(roomId), other to setOf(unknownRoomId)))
+                history.markAllChannelMessagesRead(id)
+                history.markAllChannelMessagesRead(other)
+                check(history.unreadConversations()[id] == setOf("pm:${client.publicKey}", roomId))
+                check(unknownRoomId in history.unreadConversations()[other].orEmpty())
+                check(history.messages(id, roomId, null).rows.single { it.text == "Room-Beitrag" }.let {
+                    it.sender == "Absenderpräfix C001CAFE" && it.receptionCount == 2L
+                })
+                check(history.messages(id, roomId, null).rows.single { it.text == "Antwort" }.privateSend ==
+                    PrivateSendStatus.ACKNOWLEDGED)
                 for (contact in contacts) {
-                    check(history.messages(id, "pm:${contact.publicKey}", null).rows.single().text == "Privat")
+                    check(history.messages(id, "pm:${contact.publicKey}", null).rows.any { it.text == "Privat" })
                 }
             }
         } finally {
