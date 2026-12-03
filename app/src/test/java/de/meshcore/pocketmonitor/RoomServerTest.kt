@@ -1,5 +1,6 @@
 package de.meshcore.pocketmonitor
 
+import de.meshcore.pocketmonitor.protocol.CompanionContact
 import de.meshcore.pocketmonitor.protocol.RoomAccess
 import de.meshcore.pocketmonitor.protocol.RoomLoginExchange
 import de.meshcore.pocketmonitor.protocol.RoomServer
@@ -10,6 +11,18 @@ class RoomServerTest {
     private val key = "123456789ABC" + "00".repeat(26)
     private val receipt = "06011234567810270000".hexToByteArray()
     private val writable = "8500123456789ABC785634120201".hexToByteArray()
+
+    @Test
+    fun roomSendersUseContactDisplayNamesOnlyForUniqueFourBytePrefixes() {
+        val sender = CompanionContact(key, "Ada", 1, 0, 0, "", 0, 0.0, 0.0, 0)
+        val unnamed = sender.copy(publicKey = "AB".repeat(32), name = "")
+        val collision = sender.copy(publicKey = key.take(8) + "FF".repeat(28),
+            type = CompanionContact.TYPE_REPEATER)
+        assertEquals(mapOf("12345678" to "Ada", "ABABABAB" to "Ohne Namen"),
+            RoomServer.senderNames(listOf(sender, unnamed)))
+        assertNull(RoomServer.senderNames(listOf(sender, collision))["12345678"])
+        assertNull(RoomServer.senderNames(listOf(sender))["87654321"])
+    }
 
     @Test
     fun loginEncodesFullKeyAndBoundsPasswordByUtf8Bytes() {

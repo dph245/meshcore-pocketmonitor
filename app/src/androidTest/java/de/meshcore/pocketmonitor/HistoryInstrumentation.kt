@@ -593,7 +593,8 @@ class HistoryInstrumentation : Instrumentation() {
         val file = "contact-filter-test-${UUID.randomUUID()}.db"
         val client = CompanionContact("AA".repeat(32), "Client", 1, 0, 0, "", 0, 0.0, 0.0, 0)
         val repeater = client.copy(publicKey = "BB".repeat(32), type = CompanionContact.TYPE_REPEATER)
-        val room = client.copy(publicKey = "CC".repeat(32), type = CompanionContact.TYPE_ROOM_SERVER)
+        val room = client.copy(publicKey = "CC".repeat(32), name = "Absenderpräfix C001CAFE",
+            type = CompanionContact.TYPE_ROOM_SERVER)
         val contacts = listOf(client, repeater, room)
         val byPrefix = contacts.groupBy { it.publicKey.take(12) }
         try {
@@ -639,6 +640,11 @@ class HistoryInstrumentation : Instrumentation() {
                 check(history.messages(id, roomId, null).rows.single { it.text == "Room-Beitrag" }.let {
                     it.sender == "Absenderpräfix C001CAFE" && it.receptionCount == 2L
                 })
+                val names = mapOf("C001CAFE" to "Ada")
+                val namedRoom = history.messages(id, roomId, null, roomSenderNames = names).rows
+                check(namedRoom.single { it.text == "Room-Beitrag" }.sender == "Ada")
+                check(namedRoom.single { it.text == "Privat" }.sender == room.name)
+                check(history.messages(other, unknownRoomId, null, roomSenderNames = names).rows.single().sender == "Ada")
                 check(history.messages(id, roomId, null).rows.single { it.text == "Antwort" }.privateSend ==
                     PrivateSendStatus.ACKNOWLEDGED)
                 for (contact in contacts) {

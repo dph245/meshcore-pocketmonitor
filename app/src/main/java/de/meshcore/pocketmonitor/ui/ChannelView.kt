@@ -61,6 +61,7 @@ import de.meshcore.pocketmonitor.rx.PRIVATE_ID_PREFIX
 import de.meshcore.pocketmonitor.protocol.PrivateSendStatus
 import de.meshcore.pocketmonitor.protocol.CompanionContact
 import de.meshcore.pocketmonitor.protocol.RoomAccess
+import de.meshcore.pocketmonitor.protocol.RoomServer
 import android.database.sqlite.SQLiteException
 import android.content.ClipData
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +111,17 @@ internal fun ChannelView(
     var markingRead by remember(companion) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, lifecycle, companion, selectedIdentity) {
+    val privateSender = if (contactConversation) {
+        model.privateSender.collectAsStateWithLifecycle().value?.takeIf { it.companion == companion }
+    } else null
+    val liveContacts = if (kind == ConversationKind.ROOM) {
+        model.connectionStatus.collectAsStateWithLifecycle().value.contacts
+            .takeIf { it.journalName == companion }?.book?.list?.contacts.orEmpty()
+    } else privateSender?.contacts.orEmpty()
+    val roomSenderNames = remember(kind, liveContacts) {
+        if (kind == ConversationKind.ROOM) RoomServer.senderNames(liveContacts) else emptyMap()
+    }
+    LaunchedEffect(model, lifecycle, companion, selectedIdentity, roomSenderNames) {
         if (companion == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var revision = -1L
@@ -127,7 +138,8 @@ internal fun ChannelView(
                         val updated = withContext(Dispatchers.IO) {
                             model.historyChannels(companion, kind).map { channel ->
                                 val last = if (selectedIdentity == null) {
-                                    model.channelMessages(companion, channel.identity, null, 1).rows.lastOrNull()
+                                    model.channelMessages(companion, channel.identity, null, 1,
+                                        roomSenderNames = roomSenderNames).rows.lastOrNull()
                                 } else null
                                 ChannelPreview(channel, last)
                             }
@@ -143,13 +155,6 @@ internal fun ChannelView(
             }
         }
     }
-    val privateSender = if (contactConversation) {
-        model.privateSender.collectAsStateWithLifecycle().value?.takeIf { it.companion == companion }
-    } else null
-    val liveContacts = if (kind == ConversationKind.ROOM) {
-        model.connectionStatus.collectAsStateWithLifecycle().value.contacts
-            .takeIf { it.journalName == companion }?.book?.list?.contacts.orEmpty()
-    } else privateSender?.contacts.orEmpty()
     val channels = remember(previews, liveContacts, kind, order, unread) {
         val historical = previews.orEmpty()
         val existing = historical.mapTo(mutableSetOf()) { it.channel.identity }
@@ -225,7 +230,8 @@ internal fun ChannelView(
         when {
             companion == null -> Text("Companion verbinden, um Nachrichten anzuzeigen.")
             channel != null -> conversationState.SaveableStateProvider("$companion/${channel.identity}") {
-                PagedConversation(model, companion, channel, closeConversation, Modifier.weight(1f), kind, privateSender)
+                PagedConversation(model, companion, channel, closeConversation, Modifier.weight(1f), kind, privateSender,
+                    roomSenderNames)
             }
             channels.isNotEmpty() || (contactConversation && previews != null) -> {
                 val list = privateList ?: rememberLazyListState()
@@ -362,7 +368,7 @@ private fun ConversationSortMenu(order: ConversationOrder, select: (Conversation
 @Composable
 private fun PagedConversation(
     model: MonitorViewModel, companion: String, channel: HistoryChannel, onBack: () -> Unit, modifier: Modifier,
-    kind: ConversationKind, privateSender: PrivateSender?,
+    kind: ConversationKind, privateSender: PrivateSender?, roomSenderNames: Map<String, String>,
 ) {
     val contactConversation = kind.isContact
     val room = kind == ConversationKind.ROOM
@@ -373,7 +379,7 @@ private fun PagedConversation(
     var error by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(model, lifecycle, companion, channel.identity, before) {
+    LaunchedEffect(model, lifecycle, companion, channel.identity, before, roomSenderNames) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var revision = -1L
             while (isActive) {
@@ -382,7 +388,7 @@ private fun PagedConversation(
                     try {
                         val updated = withContext(Dispatchers.IO) {
                             model.channelMessages(companion, channel.identity, before, CHAT_PAGE_SIZE,
-                                includeUnreadThrough = true)
+                                includeUnreadThrough = true, roomSenderNames = roomSenderNames)
                         }
                         if (updated != page) page = updated
                         error = null

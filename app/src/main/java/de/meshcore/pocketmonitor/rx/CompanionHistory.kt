@@ -46,6 +46,7 @@ internal data class HistoryCleanup(val deletedMessages: Int, val compacted: Bool
 internal const val PRIVATE_ID_PREFIX = "pm:"
 internal const val UNKNOWN_ROOM_ID_PREFIX = "room:prefix:"
 private const val ROOM_TX_PREFIX = "tx:room:"
+private const val ROOM_SENDER_LABEL = "Absenderpräfix "
 
 internal const val LIVE_PAGE_SIZE = 500
 internal const val CHAT_PAGE_SIZE = 200
@@ -468,6 +469,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
     fun messages(
         companion: String, identity: String, before: MessageCursor?, limit: Int = CHAT_PAGE_SIZE,
         includeUnreadThrough: Boolean = false,
+        roomSenderNames: Map<String, String> = emptyMap(),
     ): HistoryPage<ChannelMessage> {
         // Capture the receipt boundary first so a concurrent arrival stays unread until loaded.
         val unreadThrough = if (includeUnreadThrough && before == null) {
@@ -495,8 +497,17 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         """, args.toTypedArray()).use { cursor ->
             cursor.collect {
                 val time = getLong(2)
-                ChannelMessage(getLong(0), getString(1), time, getString(3), clock.format(Instant.ofEpochSecond(time)),
-                    getString(4), getLong(5), getLong(6) > 0,
+                val sender = getString(1)
+                val body = getString(3)
+                val comparison = getString(4)
+                val name = if (roomSenderNames.isEmpty() || sender == null || !sender.startsWith(ROOM_SENDER_LABEL)) null
+                else {
+                    // The stored comparison distinguishes signed posts from plain messages with a lookalike sender name.
+                    val prefix = sender.removePrefix(ROOM_SENDER_LABEL)
+                    roomSenderNames[prefix]?.takeIf { comparison == queuedComparison(time, body, prefix) }
+                }
+                ChannelMessage(getLong(0), name ?: sender, time, body, clock.format(Instant.ofEpochSecond(time)),
+                    comparison, getLong(5), getLong(6) > 0,
                     if (isNull(7)) null else OutgoingGroup(getString(7), GroupSendStatus.valueOf(getString(8)),
                         getLong(11), getString(9), getLong(10)),
                     getString(12)?.let(PrivateSendStatus::valueOf), getInt(13) != 0,
@@ -671,7 +682,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                 val name = contact?.name?.takeIf { it.isNotBlank() } ?: if (signedPrefix == null) "Unbekannt · ${address.prefix}"
                     else "Unbekannter Roomserver · ${address.prefix}"
                 val channel = HistoryChannel(identity, name, null)
-                val sender = signedPrefix?.let { "Absenderpräfix $it" } ?: name
+                val sender = signedPrefix?.let { "$ROOM_SENDER_LABEL$it" } ?: name
                 linkMessage(database, companion, id, channel, sender, time, queued.text,
                     queuedComparison(time, queued.text, queued.signedSenderPrefix))
                 if (contact != null) database.execSQL("UPDATE channel SET name = ? WHERE companion = ? AND identity = ?",

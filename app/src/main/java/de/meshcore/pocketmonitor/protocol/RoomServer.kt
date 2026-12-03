@@ -13,6 +13,11 @@ internal object RoomServer {
 
     fun textLimit(mtu: Int): Int = minOf(150, PrivateSend.textLimit(mtu))
 
+    fun senderNames(contacts: List<CompanionContact>): Map<String, String> = contacts
+        .groupBy { it.publicKey.take(8) }
+        .mapNotNull { (prefix, matches) -> matches.singleOrNull()?.let { prefix to it.displayName } }
+        .toMap()
+
     fun login(key: String, password: String): ByteArray? {
         val bytes = password.encodeToByteArray()
         if (bytes.size > 15 || '\u0000' in password) return null
