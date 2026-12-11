@@ -17,6 +17,37 @@ das eigene Rufzeichen bleibt in privaten App-Einstellungen gespeichert.
 KISS liefert hier keine Bestätigung der Funkwarteschlange, Aussendung
 oder Zustellung. Nach einem Schreibfehler bleibt der Text im Editor.
 
+## AX.25-Verbindungsdialog
+
+Nach Aufbau der KISS-Verbindung unter „AX.25-Verbindungsdialog“ das
+Zielrufzeichen mit optionaler SSID eingeben. Ein direkter Link hat ein
+leeres VIA-Feld. Für einen Digipeater-Pfad die Rufzeichen in
+Hinreihenfolge durch Kommas trennen. „Eingehende Verbindungen erlauben“
+schaltet die Annahme eines adressierten Verbindungsaufbaus ein, solange
+der Dialog offen ist.
+
+Eine aktive Verbindung kann Text in beide Richtungen übertragen. Ein
+ausgehender Text wartet auf die AX.25-Quittung der Gegenstation. Der
+Dialog zeigt an, wenn deren Empfang vorübergehend blockiert ist (RNR).
+Das UTF-8-Limit beträgt 166 Byte abzüglich 7 Byte je VIA-Adresse. Der
+Dialog hält die jüngsten 100 Nachrichten im Arbeitsspeicher. Ein neuer
+Link beginnt mit einem leeren Dialogverlauf.
+
+„AX.25 trennen“ lässt einen ausstehenden Textversuch auslaufen und
+sendet DISC. Die KISS-Verbindung bleibt für UI-Frames und neue Links
+verfügbar. Der Link endet bei Verlust der BLE-Sitzung. Abgebrochene
+Übertragungen werden entsprechend angezeigt und nach einer neuen
+KISS-Verbindung nicht fortgesetzt.
+
+Die App nutzt Modulo 8 mit MAXFRAME 1, PID `F0`, T1 von 10 Sekunden
+und N2 von 2. Die Überwachung beginnt nach abgeschlossener BLE-Übergabe
+des jeweiligen Kommandos. Bei ausbleibender Datenquittung fragt die App
+mit RR/P den Empfangsstand ab. Die Gegenstation steuert mit RR, RNR und
+REJ die Fortsetzung. Eine fertige BLE-Übergabe und eine AX.25-Quittung
+werden getrennt angezeigt. Als Protokollreferenz dient ZInkPacket
+`df146cc` mit `zephcore/lib/ax25/ax25.c` für das Drahtformat und
+`zephcore/app/Ax25Link.cpp` für Sequenzprüfung, Rückpfad und T1/N2.
+
 ## Codebasis und Firmware-Vertrag
 
 Die vorhandene Android-App liefert Compose, Berechtigungsablauf, den
@@ -27,7 +58,7 @@ MeshCore-Historie verwenden weiterhin ihre bisherigen Datenpfade. Der
 zulässige gleichzeitige Betrieb beider Ansichten am selben Funkgerät
 gehört zur offenen Geräteabnahme.
 
-Referenz ist [ZInkPacket `df146cc`](../../ZInkPacket/docs/ZINKPACKET_SPRINT_7.md)
+Referenz ist [ZInkPacket `df146cc`](https://github.com/dph245/zinkpacket/blob/df146ccd68ef1217e88d526416120e365ae87635/docs/ZINKPACKET_SPRINT_7.md)
 mit den Quellen `zephcore/adapters/ble/BleAx25Kiss.cpp`,
 `zephcore/adapters/ble/ZephyrBLE.cpp`, `zephcore/app/Ax25Kiss.cpp` und
 `zephcore/lib/ax25/ax25.c`. Die Firmware kündigt NUS an und stellt
@@ -53,10 +84,12 @@ löst keinen automatischen Sendeversuch aus.
 
 ## Geräteabnahme
 
-Abnahme am 11. Dezember 2026 auf dem Moto G77 mit der signierten Test-APK
-0.3.0 (Build 4). Am echten Heltec wurden Scan, Verbindung, KISS-Abo und
-erneutes Abonnieren nach Trennung geprüft. Für die Funkstrecke war keine
-zweite Gegenstation verfügbar.
+Die Funkprüfungen für den Verbindungsdialog stehen im [Connected-Mode-Protokoll](packet-radio-rf-acceptance.md#connected-mode-040).
+
+Der erste BLE-Test mit 0.3.0 (Build 4) auf dem Moto G77 bestätigte Scan,
+Verbindung, KISS-Abo und erneutes Abonnieren nach Trennung am Heltec. Die
+spätere Funkprüfung derselben Version lief mit einem zweiten Funkgerät.
+[Funkprotokoll für UI-Frames](packet-radio-rf-acceptance.md#ui-frames-in-030)
 
 Ein lokaler BlueZ-GATT-Testdienst mit NUS-Ankündigung und separatem
 KISS-Dienst lieferte einen AX.25-UI-Frame in drei Notifications. Der
@@ -85,3 +118,10 @@ Ansicht verfügbar und wurde nach der Prüfung vom Moto entfernt.
   Empfang prüfen. Ein gesonderter Negativtest kann am Testaufbau mitten
   im KISS-Frame trennen und prüfen, dass nach dem Reconnect kein Rest
   der früheren Sitzung als Frame erscheint.
+
+Für einen Connected-Mode-Test zuerst eine direkte Verbindung aufbauen,
+Text in beide Richtungen quittieren und von beiden Seiten je einmal
+trennen. Bei einer verzögerten Quittung Wiederholung und
+Duplikatunterdrückung prüfen. Für einen VIA-Funktest einen separaten
+Digipeater einsetzen und den vollständig wiederholten Hin- und Rückweg
+an den Endstationen prüfen.

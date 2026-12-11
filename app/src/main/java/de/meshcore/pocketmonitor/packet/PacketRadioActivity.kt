@@ -91,6 +91,8 @@ private fun PacketRadioScreen(model: PacketRadioViewModel, onBack: () -> Unit, o
     val station by model.station.collectAsStateWithLifecycle()
     val rows by model.rows.collectAsStateWithLifecycle()
     val draft by model.draft.collectAsStateWithLifecycle()
+    val link by model.linkState.collectAsStateWithLifecycle()
+    var showLink by rememberSaveable { mutableStateOf(false) }
     var editStation by rememberSaveable { mutableStateOf(false) }
     var destination by rememberSaveable { mutableStateOf("") }
 
@@ -116,6 +118,9 @@ private fun PacketRadioScreen(model: PacketRadioViewModel, onBack: () -> Unit, o
                         Text(station?.let { "Eigenes Rufzeichen · $it" } ?: "Eigenes Rufzeichen einstellen")
                     }
                 }
+                item(key = "connected") {
+                    OutlinedButton(onClick = { showLink = true }) { Text("AX.25-Verbindungsdialog") }
+                }
                 item(key = "compose") {
                     PacketComposer(station, connection, destination, { destination = it }, draft, model::editDraft, model::send)
                 }
@@ -127,6 +132,10 @@ private fun PacketRadioScreen(model: PacketRadioViewModel, onBack: () -> Unit, o
                 items(rows, key = { it.id }) { row -> PacketMonitorItem(row) }
             }
         }
+    }
+    if (showLink) PacketLinkDialog(model, link, station, connection.ready) {
+        model.setListening(false)
+        showLink = false
     }
     if (editStation) StationDialog(station, onDismiss = { editStation = false }) {
         model.saveStation(it)

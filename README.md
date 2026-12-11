@@ -9,7 +9,7 @@ Native Android-App in Kotlin und Jetpack Compose. Die App verbindet sich per Blu
 adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
 ```
 
-Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.2.0-debug.apk`.
+Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.4.0-debug.apk`.
 
 Die kompakte Icon-Leiste enthält **Live-Funk** (Funkwellen), **DISCOVER** (Lupe), **Nachrichten** (Sprechblase) und **Verbindung** (Zahnrad). Langes Drücken zeigt den Namen; Screenreader lesen die Tab-Namen und ungelesenen Hinweise vor. Auch die Untertabs nutzen Icons. Beim ersten Öffnen erscheint **Verbindung** mit Gerätesuche, Verbinden/Trennen, Kontakten, Akku, Noise Floor und **Display aktiv halten**.
 
@@ -40,6 +40,15 @@ Im Tab **Verbindung** unter **TCP** die IP-Adresse des erreichbaren MeshCore-Wi-
 **Automatisch wiederverbinden** ist anfangs ausgeschaltet. Der Schalter wirkt auf die laufende TCP-Sitzung und wird gespeichert. Nach einem unerwarteten Abbruch einer erfolgreich initialisierten Sitzung versucht der Hintergrunddienst bei eingeschaltetem Schalter, denselben Endpunkt nach 2, 4, 8, 16 und dann jeweils 30 Sekunden wieder zu erreichen. Vor der weiteren Initialisierung prüft die App den vollständigen öffentlichen Companion-Schlüssel aus `SELF_INFO`. **Trennen** im Tab oder in der Hintergrundbenachrichtigung beendet die Verbindung und alle geplanten Versuche. Die automatische Wiederverbindung gilt für die laufende Dienstsitzung.
 
 Der MeshCore-Wi-Fi-Transport verwendet unverschlüsseltes TCP. Jedes Frame enthält den Richtungsmarker `0x3C` zum Companion bzw. `0x3E` zur App, die Payload-Länge als 16-Bit-Wert in Little Endian und den unveränderten Companion-Payload. Die Implementierung verwendet das Firmware-Limit von 176 Payload-Bytes. [MeshCore-Wi-Fi-Firmware](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/wifi/SerialWifiInterface.cpp) und [Companion-Protokoll](https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_protocol.md).
+
+## Packet Radio
+
+Unter **Verbindung → Packet Radio** verbindet sich PocketMonitor per
+BLE-KISS mit einem ZInkPacket-Funkgerät. Der AX.25-Monitor empfängt
+UI-Frames und kann Text als UI-Frame senden. Im **AX.25-Verbindungsdialog**
+steht eine Modulo-8-Verbindung für quittierten Text in beide Richtungen
+bereit. Das optionale VIA-Feld enthält die Digipeater in Hinreihenfolge.
+[Bedienung und Firmware-Vertrag](docs/packet-radio.md) · [Funkabnahme](docs/packet-radio-rf-acceptance.md#connected-mode-040)
 
 ## BLE-Transport
 
@@ -88,7 +97,7 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 
 - Unter **Nachrichten** zeigt **Kanäle** die zuletzt gelesenen Slots sowie archivierte Kanäle mit Nachrichten. **Privat** zeigt private Unterhaltungen und **Roomserver** die verfügbaren Room-Kontakte und Verläufe pro Companion. Gespeicherte Nachrichten lassen sich offline lesen.
 - Beim Verbinden und nach einem Wartehinweis ruft PocketMonitor die Nachrichtenwarteschlange des Companion ab. Der Abruf entfernt die Einträge auf dem Companion. Die lokale Historie bewahrt Abholungen 30 Tage auf. Unter „Verbindung → Funkaufbewahrung“ lässt sich die Frist für Funkempfänge auf 1 bis 30 Tage einstellen. [Protokoll, Grenzen und Dublettenabgleich](docs/message-sync.md)
-- Die Slots werden beim Verbindungsaufbau und bei geöffnetem Kanal-Tab regelmäßig gelesen, sobald der Companion-Befehlskanal frei ist. In einem aktiven Kanal lässt sich Text über den Companion senden. Scope-Auswahl, Sendestatus und lokale Repeat-Beobachtung sind unter [Group-TX](docs/group-tx.md) beschrieben.
+- Die Slots werden beim Verbindungsaufbau und bei geöffnetem Kanal-Tab regelmäßig gelesen, sobald der Companion-Befehlskanal frei ist. In einem aktiven Kanal lässt sich Text über den Companion senden. Der [Projektstand](PROJECT_STATUS.md#implementiert) beschreibt Scope-Auswahl, Sendestatus und lokale Repeat-Beobachtung.
 
 ### Öffentlicher Kanaltext und Scopes
 

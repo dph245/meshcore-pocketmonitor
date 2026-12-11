@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val pocketMonitorVersion = "0.3.0"
+val pocketMonitorVersion = "0.4.0"
 
 base {
     archivesName.set("pocketmonitor-$pocketMonitorVersion")
@@ -18,7 +18,7 @@ android {
         applicationId = "de.meshcore.pocketmonitor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
+        versionCode = 5
         versionName = pocketMonitorVersion
         testInstrumentationRunner = "de.meshcore.pocketmonitor.HistoryInstrumentation"
     }

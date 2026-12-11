@@ -43,6 +43,7 @@ PocketMonitor ist eine native Android-App für MeshCore-Companions. Sie verbinde
 
 - `packet/` verwendet den NUS-gefilterten Scan und die GATT-Schreibfunktionen gemeinsam mit PocketMonitor. Suche den KISS-Dienst erst nach dem Verbinden. KISS hat eine eigene Sitzung außerhalb von Companion-Kommandos und der MeshCore-Historie.
 - ZInkPacket `df146cc` nutzt KISS Port 0 Data ohne AX.25-FCS. Schreibe nacheinander bestätigte ATT-Fragmente bis 20 Byte. Der AX.25-Body ist beim Senden auf 182 Byte begrenzt, beim Empfangen auf 253 Byte. Verwirf Stream-Reste beim Trennen. Eine BLE-Schreibbestätigung belegt weder die Funkwarteschlange noch eine Aussendung. [Firmware-Vertrag und Geräteabnahme](docs/packet-radio.md)
+- Connected Mode verwendet einen Modulo-8-Link mit MAXFRAME 1. Connected-Frames und UI-Frames teilen sich den seriellen KISS-Schreibweg. T1 beginnt nach dem letzten ATT-Schreibabschluss. Erst ein gültiges N(R) quittiert einen Dialogtext. Für VIA nur vollständig digipeatete RX-Frames verarbeiten und den Rückweg in umgekehrter Reihenfolge mit gelöschten H-Bits schreiben.
 
 ## Nachrichtenhistorie
 

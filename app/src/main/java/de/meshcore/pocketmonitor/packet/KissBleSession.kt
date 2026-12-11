@@ -32,6 +32,7 @@ internal class KissBleSession(
     private val context: Context,
     private val onReceive: (ByteArray) -> Unit,
     private val onWritten: (ByteArray) -> Unit,
+    private val onClosed: () -> Unit,
 ) : BluetoothGattCallback() {
     private enum class Phase { CONNECTING, DISCOVERING, SUBSCRIBING, READY }
 
@@ -209,6 +210,7 @@ internal class KissBleSession(
         }
         val detail = if (interrupted) " BLE-Übergabe unbestätigt." else ""
         mutableStatus.value = KissBleStatus(message + detail, error = error || interrupted)
+        onClosed()
     }
 
     private companion object {

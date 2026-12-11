@@ -2,6 +2,9 @@ package de.meshcore.pocketmonitor.packet
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import de.meshcore.pocketmonitor.ble.CompanionDevice
@@ -37,15 +40,96 @@ internal class PacketRadioViewModel(application: Application) : AndroidViewModel
     private val mutableDraft = MutableStateFlow("")
     val draft = mutableDraft.asStateFlow()
     private var lastId = 0L
-    private val session = KissBleSession(
-        application,
-        onReceive = { addRow(it, sent = false) },
-        onWritten = {
-            addRow(it, sent = true)
-            mutableDraft.value = ""
-        },
-    )
+    private val link = Ax25Link()
+    private val handler = Handler(Looper.getMainLooper())
+    private val timer = Runnable { tickLink() }
+    private var linkWrite: Ax25Link.Output? = null
+    private var closeBle = false
+    private var listening = false
+    private val mutableLinkState = MutableStateFlow(link.state)
+    val linkState = mutableLinkState.asStateFlow()
+    private val mutableListening = MutableStateFlow(false)
+    val linkListening = mutableListening.asStateFlow()
+    private val session = KissBleSession(application, ::onReceive, ::onWritten, ::onClosed)
     val connection = session.status
+
+    private fun onReceive(body: ByteArray) {
+        addRow(body, sent = false)
+        val local = station.value ?: return
+        if (!connection.value.ready) return
+        val frame = Ax25ConnectedFrame.decode(body) ?: return
+        link.receive(frame, local, listening, SystemClock.elapsedRealtime())
+        updateLink()
+    }
+
+    private fun onWritten(body: ByteArray) {
+        addRow(body, sent = true)
+        val completed = linkWrite
+        linkWrite = null
+        if (completed == null) {
+            mutableDraft.value = ""
+        } else {
+            link.written(completed, SystemClock.elapsedRealtime())
+        }
+        updateLink()
+    }
+
+    private fun onClosed() {
+        closeBle = false
+        linkWrite = null
+        setListening(false)
+        link.transportLost()
+        publishLink()
+    }
+
+    fun setListening(enabled: Boolean) {
+        listening = enabled && connection.value.ready && !closeBle
+        mutableListening.value = listening
+    }
+
+    fun connectLink(peer: Ax25Station, via: List<Ax25Station>) {
+        val local = station.value ?: return
+        if (!connection.value.ready || closeBle) return
+        link.connect(Ax25Link.Route(local, peer, via))
+        updateLink()
+    }
+
+    fun sendLink(text: String): Boolean {
+        if (!connection.value.ready || closeBle) return false
+        val before = link.state
+        link.send(text)
+        val accepted = link.state != before
+        updateLink()
+        return accepted
+    }
+
+    fun disconnectLink() {
+        link.disconnect()
+        updateLink()
+    }
+
+    private fun tickLink() {
+        link.tick(SystemClock.elapsedRealtime())
+        updateLink()
+    }
+
+    private fun updateLink() {
+        publishLink()
+        if (!connection.value.ready || connection.value.sending) return
+        val output = link.takeOutput()
+        if (output != null) {
+            linkWrite = output
+            session.send(output.frame.encode())
+        } else if (closeBle && link.state.phase == Ax25Link.Phase.DOWN) {
+            session.disconnect()
+        }
+    }
+
+    private fun publishLink() {
+        mutableLinkState.value = link.state
+        handler.removeCallbacks(timer)
+        link.deadline?.let { handler.postDelayed(timer, (it - SystemClock.elapsedRealtime()).coerceAtLeast(0)) }
+    }
 
     fun startScan() {
         if (connection.value.active) return
@@ -84,9 +168,18 @@ internal class PacketRadioViewModel(application: Application) : AndroidViewModel
         session.connect(device)
     }
 
-    fun disconnect() = session.disconnect()
+    fun disconnect() {
+        setListening(false)
+        if (link.state.phase == Ax25Link.Phase.DOWN && linkWrite == null) {
+            session.disconnect()
+        } else {
+            closeBle = true
+            disconnectLink()
+        }
+    }
 
     fun saveStation(station: Ax25Station) {
+        if (link.state.phase != Ax25Link.Phase.DOWN) return
         preferences.edit { putString("station", station.toString()) }
         mutableStation.value = station
     }
@@ -105,7 +198,7 @@ internal class PacketRadioViewModel(application: Application) : AndroidViewModel
 
     override fun onCleared() {
         stopScan()
-        disconnect()
+        session.disconnect()
     }
 
     private fun addRow(body: ByteArray, sent: Boolean) {
