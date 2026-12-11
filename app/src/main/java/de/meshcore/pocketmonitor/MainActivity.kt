@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModelProvider
 import de.meshcore.pocketmonitor.ble.scanPermissions
+import de.meshcore.pocketmonitor.packet.PacketRadioActivity
 import de.meshcore.pocketmonitor.ui.BackupViewModel
 import de.meshcore.pocketmonitor.ui.MonitorScreen
 import de.meshcore.pocketmonitor.ui.MonitorViewModel
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 onTcpConnect = { endpoint ->
                     if (model.connectTcp(endpoint)) requestNotificationsIfNeeded()
                 },
+                onPacketRadio = { startActivity(Intent(this, PacketRadioActivity::class.java)) },
                 openMessagesRequest = openMessagesRequest,
                 keepScreenOn = keepScreenOn,
                 onKeepScreenOnChange = { enabled ->

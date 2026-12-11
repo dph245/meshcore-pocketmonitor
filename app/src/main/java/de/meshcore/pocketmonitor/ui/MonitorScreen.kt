@@ -88,6 +88,7 @@ internal fun MonitorScreen(
     onScan: () -> Unit,
     onConnect: () -> Unit,
     onTcpConnect: (TcpEndpoint) -> Unit,
+    onPacketRadio: () -> Unit,
     openMessagesRequest: Int,
     keepScreenOn: Boolean,
     onKeepScreenOnChange: (Boolean) -> Unit,
@@ -243,6 +244,7 @@ internal fun MonitorScreen(
                             val uptime = connection.uptimeSeconds?.let(::formatUptime) ?: "—"
                             Text("Uptime $uptime", style = MaterialTheme.typography.bodySmall)
                         }
+                        OutlinedButton(onClick = onPacketRadio) { Text("Packet Radio") }
                         OutlinedButton(onClick = { backupOpen = true }, enabled = !historyCleanup.running) {
                             Text("Backup und Wiederherstellung")
                         }

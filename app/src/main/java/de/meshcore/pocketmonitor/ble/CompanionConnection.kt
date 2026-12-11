@@ -7,7 +7,6 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.os.Build
@@ -656,7 +655,7 @@ internal class CompanionConnection(private val context: Context, private val his
             }
             rx = write
             waitFor("Aktiviere Notifications · ggf. BLE-PIN bestätigen …", 60_000)
-            if (!gatt.setCharacteristicNotification(notify, true) || !enableNotifications(gatt, cccd)) {
+            if (!gatt.setCharacteristicNotification(notify, true) || !gatt.writeNotificationSubscription(cccd)) {
                 finish("Companion-Notifications konnten nicht aktiviert werden.", error = true)
             }
         }
@@ -3002,29 +3001,9 @@ internal class CompanionConnection(private val context: Context, private val his
             if (!write(command.encode())) finish("$command konnte nicht gesendet werden.", error = true)
         }
 
-        @Suppress("DEPRECATION")
         private fun write(bytes: ByteArray): Boolean {
             tcpTransport?.let { return it.write(bytes) }
-            val gatt = gatt ?: return false
-            val type = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            return if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeCharacteristic(rx, bytes, type) == BluetoothStatusCodes.SUCCESS
-            } else {
-                rx.writeType = type
-                rx.value = bytes
-                gatt.writeCharacteristic(rx)
-            }
-        }
-
-        @Suppress("DEPRECATION")
-        private fun enableNotifications(gatt: BluetoothGatt, cccd: BluetoothGattDescriptor): Boolean {
-            val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            return if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeDescriptor(cccd, value) == BluetoothStatusCodes.SUCCESS
-            } else {
-                cccd.value = value
-                gatt.writeDescriptor(cccd)
-            }
+            return gatt?.writeRequest(rx, bytes) ?: false
         }
 
         private fun waitFor(message: String, millis: Long) {
