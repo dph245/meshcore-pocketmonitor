@@ -92,6 +92,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     val privateSender = connection.privateSender
     val privatePath = connection.privatePath
     val roomMemberships = connection.roomMemberships
+    val repeaterAdmin = connection.repeaterAdmin
     val liveRepeaters = connection.liveRepeaters
     private val mutablePrivateOptionsRevision = MutableStateFlow(0L)
     val privateOptionsRevision = mutablePrivateOptionsRevision.asStateFlow()

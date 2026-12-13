@@ -45,6 +45,11 @@ internal sealed interface CompanionAction {
         data class Remove(val channel: ChannelReference) : EditChannel
     }
     class LoginRoom(val key: String, val command: ByteArray) : CompanionAction
+    sealed interface Repeater : CompanionAction {
+        val key: String
+        class Login(override val key: String, val command: ByteArray) : Repeater
+        data class ReadStatus(override val key: String) : Repeater
+    }
     data class LogoutRoom(val key: String) : CompanionAction
     data class ReadRoomClock(val key: String) : CompanionAction
     data class ResetPrivatePath(val key: String) : CompanionAction

@@ -139,7 +139,7 @@ internal fun ContactOverview(
         adding -> AddContactDialog(category, canChange, onChange) { adding = false }
         removing != null -> RemoveContactDialog(removing, canChange, onChange) { deleting = null }
         contact != null -> ContactDetailsDialog(
-            contact, canChange, onChange,
+            contact, management, canChange, onChange, model,
             onRemove = { deleting = contact },
             onDismiss = { selectedKey = null },
         )
@@ -150,8 +150,10 @@ internal fun ContactOverview(
 @Composable
 private fun ContactDetailsDialog(
     contact: CompanionContact,
+    management: ManagementStatus?,
     enabled: Boolean,
     onChange: (CompanionAction, (Result<String?>) -> Unit) -> Unit,
+    model: MonitorViewModel,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -189,6 +191,10 @@ private fun ContactDetailsDialog(
                 Text(contact.publicKey, style = MaterialTheme.typography.bodySmall)
                 if (pending) Text("Favoritenmarkierung wird abgeglichen …")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (contact.type == CompanionContact.TYPE_REPEATER && management != null) {
+                    HorizontalDivider()
+                    RepeaterAdminControls(contact.publicKey, management.session, enabled && !pending, model, onChange)
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss, enabled = !pending) { Text("Schließen") } },

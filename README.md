@@ -136,6 +136,12 @@ In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in
 - **RX** ist das Antwort-SNR am Companion. **TX** ist das vom Repeater gemeldete SNR der Anfrage. Das RSSI stammt aus dem lokalen Empfang derselben Antwort. Die Empfangszeit stammt aus dem Android-GATT-Callback. Die Antwortlatenz ist die monotone Zeit vom Suchlaufstart unmittelbar vor dem BLE-Write bis zum Callback und umfasst BLE, Firmware-Wartezeit und die zufällige Antwortverzögerung des Repeaters. [Repeater-Firmware](https://github.com/meshcore-dev/MeshCore/blob/main/examples/simple_repeater/MyMesh.cpp), [Payload-Referenz](https://docs.meshcore.io/payloads/)
 
 
+## Repeater-Fernverwaltung
+
+Unter „Kontakte → Repeater“ den Repeater öffnen, „Anmelden“ wählen und die Anmeldung senden. Bei einem vorhandenen Berechtigungseintrag kann das Passwortfeld leer bleiben. PocketMonitor zeigt die vom Repeater bestätigte Rolle an. „Status abfragen“ lädt die Statuswerte einmalig und zeigt den Empfangszeitpunkt. Für die Statusantwort benötigt BLE eine ATT-MTU von mindestens 82. Die Funktion ist auch über MeshCore-TCP verfügbar.
+
+Anmeldung und Statusabfrage senden über den Companion. Der Repeater kann ein falsches Passwort ohne Antwort verwerfen. Nach Ablauf des Funk-Antwortfensters kann man den Vorgang manuell wiederholen. Die Firmware liefert bei Login und Status keinen Request-Tag. Trifft eine alte Antwort desselben Ziels erst während des neuen Antwortfensters ein, kann PocketMonitor sie nicht sicher unterscheiden. Bei fehlender Bestätigung durch den Companion ist eine Neuverbindung nötig. Die Zugangsdaten werden nicht gespeichert.
+
 ## Akku und Noise Floor
 
 PocketMonitor liest nach der Initialisierung und dann etwa alle 30 Sekunden die Akkuspannung des verbundenen Companions (`GET_BATT_AND_STORAGE`, Millivolt → Volt) und ab Companion-Protokollversion 8 den Noise Floor (`GET_STATS`, Radio-Untertyp, dBm). Die Abfrage wartet, solange eine Kontaktabfrage oder DISCOVER läuft. Ein Strich steht für einen noch fehlenden oder nicht verfügbaren Messwert. [Companion-Firmware](https://github.com/meshcore-dev/MeshCore/blob/main/examples/companion_radio/MyMesh.cpp)

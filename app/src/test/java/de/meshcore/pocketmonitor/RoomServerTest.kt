@@ -58,6 +58,21 @@ class RoomServerTest {
     }
 
     @Test
+    fun invalidatedContactCannotAuthenticateFromConfirmedOrBufferedReply() {
+        val accepted = RoomLoginExchange(key)
+        assertNotNull(accepted.accept(receipt))
+        accepted.invalidateContact()
+        accepted.receive(writable)
+        assertNull(accepted.result)
+
+        val buffered = RoomLoginExchange(key)
+        buffered.receive(writable)
+        buffered.invalidateContact()
+        assertNotNull(buffered.accept(receipt))
+        assertNull(buffered.result)
+    }
+
+    @Test
     fun modernAclOverridesLegacyFlagsAndOlderRepliesUseFlags() {
         assertEquals(RoomAccess.READ_ONLY,
             RoomServer.loginReply(writable.copyOf().apply { this[12] = 0 })?.access)

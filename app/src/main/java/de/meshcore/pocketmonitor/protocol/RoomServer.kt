@@ -55,10 +55,18 @@ internal object RoomServer {
 internal class RoomLoginExchange(val key: String) {
     private var received: RoomLoginReply? = null
     private var accepted = false
+    var contactInvalidated = false
+        private set
 
-    val result: RoomLoginReply? get() = received.takeIf { accepted }
+    val result: RoomLoginReply? get() = received.takeIf { accepted && !contactInvalidated }
+
+    fun invalidateContact() {
+        contactInvalidated = true
+        received = null
+    }
 
     fun receive(frame: ByteArray) {
+        if (contactInvalidated) return
         val reply = RoomServer.loginReply(frame) ?: return
         if (key.startsWith(reply.prefix) && received == null) received = reply
     }
