@@ -1,11 +1,12 @@
 package de.meshcore.pocketmonitor.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,12 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import de.meshcore.pocketmonitor.ble.PrivateSender
 import de.meshcore.pocketmonitor.ble.RoomMembership
 import de.meshcore.pocketmonitor.protocol.RoomAccess
+import de.meshcore.pocketmonitor.security.ServerCredentialTarget
+import de.meshcore.pocketmonitor.security.ServerKind
 
 @Composable
 internal fun RoomControls(
@@ -59,42 +60,34 @@ internal fun RoomControls(
             TextButton(enabled = enabled && !loginBusy, onClick = { showLogin = true }) { Text("Anmelden") }
         }
     }
-    if (showLogin && session != null) {
-        RoomLoginDialog(enabled && !loginBusy, onDismiss = { showLogin = false }) { password ->
-            showLogin = false
-            error = null
-            submitting = true
-            model.loginRoom(session, key, password) {
-                submitting = false
-                error = it
-            }
-        }
+    if (showLogin && sender != null) {
+        val target = remember(sender.companion, key) { ServerCredentialTarget(sender.companion, key, ServerKind.ROOM) }
+        AlertDialog(
+            onDismissRequest = { showLogin = false },
+            title = { Text("Am Roomserver anmelden") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ServerPasswordEditor(
+                        target,
+                        model.serverPasswords,
+                        canSend = enabled && !loginBusy,
+                        onCancel = { showLogin = false },
+                    ) { password, save ->
+                        showLogin = false
+                        error = null
+                        submitting = true
+                        model.loginServer(
+                            sender.session, target, password, save,
+                            completed = {
+                                submitting = false
+                                if (it != null) error = it
+                            },
+                            storageError = { error = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
-}
-
-@Composable
-private fun RoomLoginDialog(enabled: Boolean, onDismiss: () -> Unit, onLogin: (String) -> Unit) {
-    var password by remember { mutableStateOf("") }
-    val valid = password.encodeToByteArray().size <= 15 && '\u0000' !in password
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Am Roomserver anmelden") },
-        text = {
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Room-Passwort") },
-                supportingText = { Text("Leer für Zugang über einen vorhandenen Berechtigungseintrag. Maximal 15 UTF-8-Bytes.") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                singleLine = true,
-                isError = !valid,
-            )
-        },
-        confirmButton = {
-            TextButton(enabled = enabled && valid, onClick = { onLogin(password) }) { Text("Anmelden") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
-    )
 }

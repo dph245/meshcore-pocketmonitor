@@ -96,6 +96,7 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 ### Kanäle
 
 - Unter **Nachrichten** zeigt **Kanäle** die zuletzt gelesenen Slots sowie archivierte Kanäle mit Nachrichten. **Privat** zeigt private Unterhaltungen und **Roomserver** die verfügbaren Room-Kontakte und Verläufe pro Companion. Gespeicherte Nachrichten lassen sich offline lesen.
+- In **Privat** und **Roomserver** stehen innerhalb der ungelesenen und der gelesenen Unterhaltungen die Favoriten zuerst. Die App verwendet dafür die geladene Kontaktliste des gewählten Companions. Innerhalb der Gruppen gilt die Sortierung „A–Z“ oder „Letzter Eingang“. Favoriten lassen sich unter **Kontakte** setzen.
 - Beim Verbinden und nach einem Wartehinweis ruft PocketMonitor die Nachrichtenwarteschlange des Companion ab. Der Abruf entfernt die Einträge auf dem Companion. Die lokale Historie bewahrt Abholungen 30 Tage auf. Unter „Verbindung → Funkaufbewahrung“ lässt sich die Frist für Funkempfänge auf 1 bis 30 Tage einstellen. [Protokoll, Grenzen und Dublettenabgleich](docs/message-sync.md)
 - Die Slots werden beim Verbindungsaufbau und bei geöffnetem Kanal-Tab regelmäßig gelesen, sobald der Companion-Befehlskanal frei ist. In einem aktiven Kanal lässt sich Text über den Companion senden. Der [Projektstand](PROJECT_STATUS.md#implementiert) beschreibt Scope-Auswahl, Sendestatus und lokale Repeat-Beobachtung.
 
@@ -108,7 +109,7 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 
 ### Roomserver
 
-Unter **Nachrichten → Roomserver** einen Room-Kontakt auswählen und **Anmelden** antippen. Das Passwort kann bei einem schon eingerichteten Berechtigungseintrag leer bleiben. Die App zeigt den vom Server bestätigten Lese- oder Schreibzugriff an. Die Anmeldung gilt für die aktuelle Companion-Sitzung, und das Passwort wird nicht gespeichert.
+Unter **Nachrichten → Roomserver** einen Room-Kontakt auswählen und **Anmelden** antippen. Das Passwort kann bei einem schon eingerichteten Berechtigungseintrag leer bleiben. Die App zeigt den vom Server bestätigten Lese- oder Schreibzugriff an. Die Anmeldung gilt für die aktuelle Companion-Sitzung. Das Passwort lässt sich [auf diesem Gerät speichern](#gespeicherte-server-passwörter).
 
 Der Roomserver schickt verfügbare Beiträge, die PocketMonitor über die Companion-Warteschlange abholt. Empfangene Beiträge zeigen das vom Server übermittelte Absenderpräfix. Mit Schreibberechtigung sind Beiträge bis 150 UTF-8-Bytes und innerhalb der Transportgrenze möglich. Routingoptionen und Sendeversuche entsprechen Privatnachrichten. „Vom Roomserver bestätigt“ erscheint nach dem passenden Funk-ACK.
 
@@ -138,9 +139,17 @@ In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in
 
 ## Repeater-Fernverwaltung
 
-Unter „Kontakte → Repeater“ den Repeater öffnen, „Anmelden“ wählen und die Anmeldung senden. Bei einem vorhandenen Berechtigungseintrag kann das Passwortfeld leer bleiben. PocketMonitor zeigt die vom Repeater bestätigte Rolle an. „Status abfragen“ lädt die Statuswerte einmalig und zeigt den Empfangszeitpunkt. Für die Statusantwort benötigt BLE eine ATT-MTU von mindestens 82. Die Funktion ist auch über MeshCore-TCP verfügbar.
+Unter **Nachrichten → Repeater-Administration** neben **Roomserver** den Repeater öffnen. Die Liste zeigt Favoriten zuerst und sortiert beide Gruppen alphabetisch. Repeater lassen sich anhand des Namens oder des öffentlichen Schlüssels suchen. Favoriten werden im Kontakte-Tab gepflegt.
 
-Anmeldung und Statusabfrage senden über den Companion. Der Repeater kann ein falsches Passwort ohne Antwort verwerfen. Nach Ablauf des Funk-Antwortfensters kann man den Vorgang manuell wiederholen. Die Firmware liefert bei Login und Status keinen Request-Tag. Trifft eine alte Antwort desselben Ziels erst während des neuen Antwortfensters ein, kann PocketMonitor sie nicht sicher unterscheiden. Bei fehlender Bestätigung durch den Companion ist eine Neuverbindung nötig. Die Zugangsdaten werden nicht gespeichert.
+In der Repeater-Ansicht „Anmelden“ wählen und die Anmeldung senden. Bei einem vorhandenen Berechtigungseintrag kann das Passwortfeld leer bleiben. PocketMonitor zeigt die vom Repeater bestätigte Rolle an. „Status abfragen“ lädt die Statuswerte einmalig und zeigt den Empfangszeitpunkt. Für die Statusantwort benötigt BLE eine ATT-MTU von mindestens 82. Die Funktion ist auch über MeshCore-TCP verfügbar.
+
+Anmeldung und Statusabfrage senden über den Companion. Der Repeater kann ein falsches Passwort ohne Antwort verwerfen. Nach Ablauf des Funk-Antwortfensters kann man den Vorgang manuell wiederholen. Die Firmware liefert bei Login und Status keinen Request-Tag. Trifft eine alte Antwort desselben Ziels erst während des neuen Antwortfensters ein, kann PocketMonitor sie nicht sicher unterscheiden. Bei fehlender Bestätigung durch den Companion ist eine Neuverbindung nötig.
+
+Mit „Nachbarn abfragen“ zeigt PocketMonitor die vom Repeater gemeldeten Nachbarn, zuletzt gehörte zuerst. Pro Eintrag erscheinen das Acht-Byte-Schlüsselpräfix, ein gegebenenfalls eindeutig aufgelöster Kontaktname, das Alter beim Abruf und der SNR. „Weiter“ und „Zurück“ laden jeweils eine Seite. Jede Seite ist ein neuer Funkabruf. Wenn sich die Nachbarliste dazwischen ändert, können sich Einträge zwischen den Seiten verschieben. Über BLE ist mindestens ATT-MTU 47 nötig.
+
+### Gespeicherte Server-Passwörter
+
+Im Anmeldedialog für Repeater und Roomserver speichert die Option „Passwort auf diesem Gerät speichern“ das Passwort nach der bestätigten Anmeldung. Beim nächsten Öffnen ist es verdeckt vorausgefüllt. „Gespeichertes Passwort löschen“ entfernt den Eintrag im selben Dialog. Der Eintrag ist an die vollständigen öffentlichen Schlüssel des Companions und des Zielkontakts sowie an den Zieltyp gebunden. Die App verwendet AES-GCM mit einem Schlüssel im Android Keystore. App- und Companion-Sicherungen sowie Android-Backup und Gerätetransfer enthalten diese Einträge nicht.
 
 ## Akku und Noise Floor
 

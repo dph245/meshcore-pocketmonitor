@@ -27,6 +27,9 @@ import de.meshcore.pocketmonitor.protocol.RepeaterAccess
 import de.meshcore.pocketmonitor.protocol.RepeaterAdmin
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminExchange
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminReply
+import de.meshcore.pocketmonitor.protocol.RepeaterAdminRequest
+import de.meshcore.pocketmonitor.protocol.RepeaterNeighbourPage
+import de.meshcore.pocketmonitor.protocol.RepeaterNeighbourQuery
 import de.meshcore.pocketmonitor.protocol.RepeaterStatus
 import de.meshcore.pocketmonitor.protocol.RoomServer
 import de.meshcore.pocketmonitor.protocol.PrivateRetryOptions
@@ -206,6 +209,7 @@ internal data class RepeaterAdminState(
     val access: RepeaterAccess,
     val status: RepeaterStatus? = null,
     val receivedAtMs: Long? = null,
+    val neighbours: RepeaterNeighbourPage? = null,
 )
 
 private class PrivateTransmission(
@@ -510,6 +514,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private var gps = CompanionGps.UNKNOWN
         private var group: GroupTransaction? = null
         private var roomLogin: RoomLoginExchange? = null
+        private var roomAuthenticated: (() -> Unit)? = null
         private var roomLoginTimeout: Runnable? = null
         private var privateTx: PrivateTransmission? = null
         private var privateCommand: PrivateCommand? = null
@@ -876,7 +881,9 @@ internal class CompanionConnection(private val context: Context, private val his
                     roomLogin?.receive(frame.bytes)
                     roomLoginProgress()
                 }
-                if (frame.code in RepeaterAdmin.LOGIN_SUCCESS..RepeaterAdmin.STATUS_RESPONSE) {
+                if (frame.code in RepeaterAdmin.LOGIN_SUCCESS..RepeaterAdmin.STATUS_RESPONSE ||
+                    frame.code == RepeaterNeighbourQuery.RESPONSE
+                ) {
                     management?.repeaterExchange?.receive(frame.bytes, frame.timeMs)
                     repeaterAdminProgress()
                 }
@@ -1456,9 +1463,14 @@ internal class CompanionConnection(private val context: Context, private val his
         private fun finishRoomLogin(membership: RoomMembership = RoomMembership()) {
             val exchange = roomLogin ?: return
             roomLogin = null
+            val authenticated = roomAuthenticated
+            roomAuthenticated = null
             roomLoginTimeout?.let(handler::removeCallbacks)
             roomLoginTimeout = null
-            if (!exchange.contactInvalidated) roomMembership(exchange.key, membership)
+            if (!exchange.contactInvalidated) {
+                roomMembership(exchange.key, membership)
+                if (membership.access != null) authenticated?.invoke()
+            }
         }
 
         private fun roomLoginProgress() {
@@ -1692,6 +1704,9 @@ internal class CompanionConnection(private val context: Context, private val his
                 sequence.toString(36).padStart(2, '0') + "|"
             } else null
             tx.cliPrefix = prefix
+            val neighbourQuery = (action as? CompanionAction.Repeater.ReadNeighbours)?.let {
+                RepeaterNeighbourQuery(it.offset, RepeaterNeighbourQuery.pageSize(mtu))
+            }
             val command = when (action) {
                 is CompanionAction.SetScope -> CompanionManagement.scopeCommand(action.name)
                 is CompanionAction.SendAdvert -> CompanionManagement.advertCommand(action.flood)
@@ -1719,6 +1734,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 is CompanionAction.LoginRoom -> action.command
                 is CompanionAction.Repeater.Login -> action.command
                 is CompanionAction.Repeater.ReadStatus -> RepeaterAdmin.statusRequest(action.key)
+                is CompanionAction.Repeater.ReadNeighbours -> checkNotNull(neighbourQuery).command(action.key)
                 is CompanionAction.LogoutRoom -> RoomServer.logout(action.key)
                 is CompanionAction.ReadRoomClock -> RoomServer.readTime
                 is CompanionAction.ResetPrivatePath -> PrivateSend.resetPath(action.key)
@@ -1754,13 +1770,21 @@ internal class CompanionConnection(private val context: Context, private val his
                     writeManagement(CompanionRead(command, CompanionManagement.CLI_REPLY))
                 is CompanionAction.LoginRoom -> {
                     roomLogin = RoomLoginExchange(action.key)
+                    roomAuthenticated = action.authenticated
                     roomMembership(action.key, RoomMembership(pending = true))
                     writeManagement(CompanionRead(command, PrivateSend.SENT))
                 }
                 is CompanionAction.Repeater -> {
-                    val login = action is CompanionAction.Repeater.Login
-                    tx.repeaterExchange = RepeaterAdminExchange(action.key, login)
-                    if (login) mutableRepeaterAdmin.value = mutableRepeaterAdmin.value - action.key
+                    val request = when (action) {
+                        is CompanionAction.Repeater.Login -> RepeaterAdminRequest.Login
+                        is CompanionAction.Repeater.ReadStatus -> RepeaterAdminRequest.Status
+                        is CompanionAction.Repeater.ReadNeighbours ->
+                            RepeaterAdminRequest.Neighbours(checkNotNull(neighbourQuery))
+                    }
+                    tx.repeaterExchange = RepeaterAdminExchange(action.key, request)
+                    if (request == RepeaterAdminRequest.Login) {
+                        mutableRepeaterAdmin.value = mutableRepeaterAdmin.value - action.key
+                    }
                     writeManagement(CompanionRead(command, PrivateSend.SENT))
                 }
                 is CompanionAction.ReadRoomClock -> writeManagement(CompanionRead(command, RoomServer.TIME_REPLY))
@@ -1775,10 +1799,14 @@ internal class CompanionConnection(private val context: Context, private val his
             history.groupScopeDirty(checkNotNull(journalName)) -> "Flood-Scope unbestätigt. Companion erneut verbinden."
             action is CompanionAction.Repeater.Login && action.command.size > mtu - 3 ->
                 "BLE-MTU für die Anmeldung zu klein."
-            action is CompanionAction.Repeater.ReadStatus && action.key !in mutableRepeaterAdmin.value ->
-                "Für den Status zuerst am Repeater anmelden."
+            action !is CompanionAction.Repeater.Login && action.key !in mutableRepeaterAdmin.value ->
+                "Zuerst am Repeater anmelden."
             action is CompanionAction.Repeater.ReadStatus && mtu < RepeaterAdmin.STATUS_MTU ->
                 "Repeater-Status benötigt BLE-MTU ≥ ${RepeaterAdmin.STATUS_MTU}."
+            action is CompanionAction.Repeater.ReadNeighbours && mtu < RepeaterNeighbourQuery.MIN_MTU ->
+                "Die Nachbarliste benötigt BLE-MTU ≥ ${RepeaterNeighbourQuery.MIN_MTU}."
+            action is CompanionAction.Repeater.ReadNeighbours && action.offset !in 0..RepeaterNeighbourQuery.MAX_OFFSET ->
+                "Ungültige Seite der Nachbarliste."
             else -> null
         }
 
@@ -1789,25 +1817,24 @@ internal class CompanionConnection(private val context: Context, private val his
                 finishManagement(error = "Der Repeater-Kontakt hat sich geändert.")
                 return
             }
-            when (reply) {
+            val previous = mutableRepeaterAdmin.value[exchange.key]
+            val updated = when (reply) {
                 is RepeaterAdminReply.Login -> {
                     val access = reply.access
                     if (access == null) {
                         finishManagement(error = "Anmeldung vom Repeater abgelehnt.")
                         return
                     }
-                    mutableRepeaterAdmin.value = mutableRepeaterAdmin.value + (exchange.key to RepeaterAdminState(access))
+                    RepeaterAdminState(access)
                 }
-                is RepeaterAdminReply.Status -> {
-                    val previous = mutableRepeaterAdmin.value[exchange.key]
-                    if (previous == null) {
-                        finishManagement(error = "Repeater-Anmeldung ist nicht mehr verfügbar.")
-                        return
-                    }
-                    mutableRepeaterAdmin.value = mutableRepeaterAdmin.value +
-                        (exchange.key to previous.copy(status = reply.status, receivedAtMs = reply.receivedAtMs))
-                }
+                is RepeaterAdminReply.Status -> previous?.copy(status = reply.status, receivedAtMs = reply.receivedAtMs)
+                is RepeaterAdminReply.Neighbours -> previous?.copy(neighbours = reply.page)
             }
+            if (updated == null) {
+                finishManagement(error = "Repeater-Anmeldung ist nicht mehr verfügbar.")
+                return
+            }
+            mutableRepeaterAdmin.value = mutableRepeaterAdmin.value + (exchange.key to updated)
             finishManagement()
         }
 
@@ -1912,8 +1939,11 @@ internal class CompanionConnection(private val context: Context, private val his
                         return
                     }
                     timeout = Runnable {
-                        val error = if (exchange.login) "Keine Anmeldebestätigung vom Repeater."
-                        else "Keine Statusantwort vom Repeater."
+                        val error = when (action) {
+                            is CompanionAction.Repeater.Login -> "Keine Anmeldebestätigung vom Repeater."
+                            is CompanionAction.Repeater.ReadStatus -> "Keine Statusantwort vom Repeater."
+                            is CompanionAction.Repeater.ReadNeighbours -> "Keine Nachbarliste vom Repeater empfangen."
+                        }
                         finishManagement(error = "$error Du kannst es erneut versuchen.")
                     }.also { handler.postDelayed(it, receipt.waitMs) }
                     repeaterAdminProgress()

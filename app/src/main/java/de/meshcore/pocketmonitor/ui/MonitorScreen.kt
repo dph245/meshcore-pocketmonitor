@@ -301,7 +301,6 @@ internal fun MonitorScreen(
                             Modifier.weight(1f))
                     }
                 } else if (selectedTab == 2) {
-                    val conversationKind = ConversationKind.entries[messageTab]
                     val syncStatus = "Nachrichten werden abgeglichen …".takeIf { connection.syncingMessages }
                     IconTabRow(
                         messageTab, { messageTab = it },
@@ -314,16 +313,26 @@ internal fun MonitorScreen(
                                 progressDescription = syncStatus.takeIf { messageTab == 1 }),
                             MonitorTab(ConversationKind.ROOM.title, R.drawable.ic_tab_room, unreadRoomHere.isNotEmpty(),
                                 progressDescription = syncStatus.takeIf { messageTab == 2 }),
+                            MonitorTab("Repeater-Administration", R.drawable.ic_tab_repeater),
                         ),
                         Modifier.align(Alignment.CenterHorizontally),
                     )
-                    connection.messageSyncError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                    tabState.SaveableStateProvider(conversationKind.stateKey) {
-                        ChannelView(model, companion, connection.channelError.takeIf { messageTab == 0 },
-                            Modifier.weight(1f), kind = conversationKind, unread = unreadHere,
-                            channelManagement = connection.channelManagement)
+                    val conversationKind = ConversationKind.entries.getOrNull(messageTab)
+                    if (conversationKind == null) {
+                        tabState.SaveableStateProvider("repeater-admin") {
+                            key(contacts.journalName) {
+                                RepeaterAdminView(contacts, connection.management, model, Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        connection.messageSyncError?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        tabState.SaveableStateProvider(conversationKind.stateKey) {
+                            ChannelView(model, companion, connection.channelError.takeIf { messageTab == 0 },
+                                Modifier.weight(1f), kind = conversationKind, unread = unreadHere,
+                                channelManagement = connection.channelManagement)
+                        }
                     }
                 } else if (selectedTab == 4) {
                     key(connection.management?.session) {

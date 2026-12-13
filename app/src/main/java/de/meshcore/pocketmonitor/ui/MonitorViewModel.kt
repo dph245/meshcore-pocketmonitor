@@ -20,6 +20,7 @@ import de.meshcore.pocketmonitor.protocol.ChannelDecoding
 import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.RadioChannel
 import de.meshcore.pocketmonitor.protocol.RoomServer
+import de.meshcore.pocketmonitor.protocol.RepeaterAdmin
 import de.meshcore.pocketmonitor.protocol.RepeaterSort
 import de.meshcore.pocketmonitor.rx.CompanionHistory
 import de.meshcore.pocketmonitor.rx.DEFAULT_HISTORY_AGE_DAYS
@@ -30,6 +31,8 @@ import de.meshcore.pocketmonitor.rx.LegacyJournalImport
 import de.meshcore.pocketmonitor.rx.MessageCursor
 import de.meshcore.pocketmonitor.rx.RADIO_RETENTION_DAYS_KEY
 import de.meshcore.pocketmonitor.rx.radioRetentionRange
+import de.meshcore.pocketmonitor.security.ServerCredentialTarget
+import de.meshcore.pocketmonitor.security.ServerKind
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +57,9 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     private val history = CompanionHistory.get(application)
     private val preferences = application.getSharedPreferences("conversation_preferences", Context.MODE_PRIVATE)
     private val livePreferences = application.getSharedPreferences("live_preferences", Context.MODE_PRIVATE)
-    private val connection = (application as PocketMonitorApplication).connection
+    private val app = application as PocketMonitorApplication
+    private val connection = app.connection
+    val serverPasswords = app.serverPasswords
     private var terminal: CliTerminalState? = null
     private val mutableCompanions = MutableStateFlow<List<KnownCompanion>>(emptyList())
     val companions = mutableCompanions.asStateFlow()
@@ -113,13 +118,48 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun loginRoom(session: String, key: String, password: String, completed: (String?) -> Unit) {
-        val command = RoomServer.login(key, password)
-        if (command == null) {
-            completed("Das Passwort darf höchstens 15 UTF-8-Bytes und keine Nullzeichen enthalten.")
+    fun loginServer(
+        session: String,
+        target: ServerCredentialTarget,
+        password: String,
+        save: Boolean,
+        completed: (String?) -> Unit,
+        storageError: (String) -> Unit,
+    ) {
+        val current = connectionStatus.value
+        if (current.management?.session != session || current.contacts.journalName != target.companion) {
+            completed("Companion ist nicht mehr verbunden.")
             return
         }
-        manageCompanion(session, CompanionAction.LoginRoom(key, command)) { completed(it.exceptionOrNull()?.message) }
+        val command = when (target.kind) {
+            ServerKind.ROOM -> RoomServer.login(target.server, password)
+            ServerKind.REPEATER -> RepeaterAdmin.login(target.server, password)
+        }
+        if (command == null) {
+            completed("Ungültiges Passwort.")
+            return
+        }
+        val authenticated: (() -> Unit)? = if (save && password.isNotEmpty()) {
+            {
+                viewModelScope.launch {
+                    try {
+                        serverPasswords.save(target, password)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        storageError("Anmeldung bestätigt. Passwort konnte nicht gespeichert werden.")
+                    }
+                }
+            }
+        } else null
+        val action = when (target.kind) {
+            ServerKind.ROOM -> CompanionAction.LoginRoom(target.server, command, authenticated)
+            ServerKind.REPEATER -> CompanionAction.Repeater.Login(target.server, command)
+        }
+        manageCompanion(session, action) { result ->
+            if (target.kind == ServerKind.REPEATER && result.isSuccess) authenticated?.invoke()
+            completed(result.exceptionOrNull()?.message)
+        }
     }
 
     fun logoutRoom(session: String, key: String, completed: (String?) -> Unit) {

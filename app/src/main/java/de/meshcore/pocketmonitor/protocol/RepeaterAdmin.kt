@@ -80,24 +80,43 @@ internal object RepeaterAdmin {
 internal sealed interface RepeaterAdminReply {
     data class Login(val access: RepeaterAccess?) : RepeaterAdminReply
     data class Status(val status: RepeaterStatus, val receivedAtMs: Long) : RepeaterAdminReply
+    data class Neighbours(val page: RepeaterNeighbourPage) : RepeaterAdminReply
 }
 
-/** Both legacy pushes are keyed by six bytes and carry no request tag. */
-internal class RepeaterAdminExchange(val key: String, val login: Boolean) {
-    private var accepted = false
+internal sealed interface RepeaterAdminRequest {
+    data object Login : RepeaterAdminRequest
+    data object Status : RepeaterAdminRequest
+    data class Neighbours(val query: RepeaterNeighbourQuery) : RepeaterAdminRequest
+}
+
+/** Login and status pushes have a key prefix. Binary requests use the tag from SENT. */
+internal class RepeaterAdminExchange(val key: String, private val request: RepeaterAdminRequest) {
+    private var receipt: PrivateSendReceipt? = null
     private var received: RepeaterAdminReply? = null
-    val result: RepeaterAdminReply? get() = received.takeIf { accepted }
+    private val earlyNeighbourPages = mutableMapOf<Long, RepeaterNeighbourPage>()
+    val result: RepeaterAdminReply? get() = received.takeIf { receipt != null }
 
     fun receive(frame: ByteArray, receivedAtMs: Long) {
-        if (received != null || frame.size < 8 || frame.toHexString(2, 8, HexFormat.UpperCase) != key.take(12)) return
+        if (received != null) return
+        if (request is RepeaterAdminRequest.Neighbours) {
+            val (tag, page) = request.query.response(frame, receivedAtMs) ?: return
+            val sent = receipt
+            if (sent == null) {
+                if (earlyNeighbourPages.size < 8) earlyNeighbourPages.putIfAbsent(tag, page)
+            } else if (tag == sent.token) {
+                received = RepeaterAdminReply.Neighbours(page)
+            }
+            return
+        }
+        if (frame.size < 8 || frame.toHexString(2, 8, HexFormat.UpperCase) != key.take(12)) return
         received = when (frame[0].toInt() and 0xff) {
-            RepeaterAdmin.LOGIN_SUCCESS -> if (login && frame.size in setOf(8, 12, 13, 14)) {
+            RepeaterAdmin.LOGIN_SUCCESS -> if (request == RepeaterAdminRequest.Login && frame.size in setOf(8, 12, 13, 14)) {
                 RepeaterAdmin.loginAccess(frame)?.let { RepeaterAdminReply.Login(it) }
             } else null
-            RepeaterAdmin.LOGIN_FAILURE -> if (login && frame.size == 8 && frame[1] == 0.toByte()) {
+            RepeaterAdmin.LOGIN_FAILURE -> if (request == RepeaterAdminRequest.Login && frame.size == 8 && frame[1] == 0.toByte()) {
                 RepeaterAdminReply.Login(null)
             } else null
-            RepeaterAdmin.STATUS_RESPONSE -> if (!login) {
+            RepeaterAdmin.STATUS_RESPONSE -> if (request == RepeaterAdminRequest.Status) {
                 RepeaterAdmin.status(frame)?.let { RepeaterAdminReply.Status(it, receivedAtMs) }
             } else null
             else -> null
@@ -105,11 +124,13 @@ internal class RepeaterAdminExchange(val key: String, val login: Boolean) {
     }
 
     fun accept(frame: ByteArray): PrivateSendReceipt? {
-        val receipt = PrivateSendReceipt.decode(frame) ?: return null
-        if (receipt.estimateMs !in 0..600_000 ||
-            (login && frame.toHexString(2, 6, HexFormat.UpperCase) != key.take(8))
+        val sent = PrivateSendReceipt.decode(frame) ?: return null
+        if (sent.estimateMs !in 0..600_000 ||
+            (request == RepeaterAdminRequest.Login && frame.toHexString(2, 6, HexFormat.UpperCase) != key.take(8))
         ) return null
-        accepted = true
-        return receipt
+        receipt = sent
+        earlyNeighbourPages[sent.token]?.let { received = RepeaterAdminReply.Neighbours(it) }
+        earlyNeighbourPages.clear()
+        return sent
     }
 }

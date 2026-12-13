@@ -6,6 +6,7 @@ import de.meshcore.pocketmonitor.protocol.RepeaterAccess
 import de.meshcore.pocketmonitor.protocol.RepeaterAdmin
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminExchange
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminReply
+import de.meshcore.pocketmonitor.protocol.RepeaterAdminRequest
 import de.meshcore.pocketmonitor.protocol.RepeaterStatus
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,7 +34,7 @@ class RepeaterAdminTest {
 
     @Test
     fun loginRequiresMatchingSentAndSixBytePushInEitherOrder() {
-        val exchange = RepeaterAdminExchange(key, login = true)
+        val exchange = RepeaterAdminExchange(key, RepeaterAdminRequest.Login)
         val admin = loginReply(1, 3)
         exchange.receive(admin.copyOf().apply { this[7] = 0 }, 123)
         exchange.receive(admin, 123)
@@ -49,7 +50,7 @@ class RepeaterAdminTest {
         assertNotNull(exchange.accept(checkNotNull(command.result)))
         assertEquals(RepeaterAdminReply.Login(RepeaterAccess.ADMIN), exchange.result)
 
-        val denied = RepeaterAdminExchange(key, login = true)
+        val denied = RepeaterAdminExchange(key, RepeaterAdminRequest.Login)
         assertNotNull(denied.accept(sent(keyBytes.copyOf(4))))
         denied.receive(byteArrayOf(0x86.toByte(), 0) + prefix, 123)
         assertEquals(RepeaterAdminReply.Login(null), denied.result)
@@ -57,7 +58,7 @@ class RepeaterAdminTest {
 
     @Test
     fun loginKeepsAclRolesAndRejectsInconsistentAdminFlags() {
-        val exchange = RepeaterAdminExchange(key, login = true)
+        val exchange = RepeaterAdminExchange(key, RepeaterAdminRequest.Login)
         exchange.accept(sent(keyBytes.copyOf(4)))
         exchange.receive(loginReply(1, 0), 123)
         exchange.receive(statusReply(), 123)
@@ -65,12 +66,12 @@ class RepeaterAdminTest {
         exchange.receive(loginReply(0, 0x42), 123)
         assertEquals(RepeaterAdminReply.Login(RepeaterAccess.READ_WRITE), exchange.result)
 
-        val guest = RepeaterAdminExchange(key, login = true)
+        val guest = RepeaterAdminExchange(key, RepeaterAdminRequest.Login)
         guest.accept(sent(keyBytes.copyOf(4)))
         guest.receive(loginReply(0, 0), 123)
         assertEquals(RepeaterAdminReply.Login(RepeaterAccess.GUEST), guest.result)
 
-        val legacy = RepeaterAdminExchange(key, login = true)
+        val legacy = RepeaterAdminExchange(key, RepeaterAdminRequest.Login)
         legacy.accept(sent(keyBytes.copyOf(4)))
         legacy.receive(byteArrayOf(0x85.toByte(), 0) + prefix, 123)
         assertEquals(RepeaterAdminReply.Login(RepeaterAccess.LEGACY_USER), legacy.result)
@@ -78,7 +79,7 @@ class RepeaterAdminTest {
 
     @Test
     fun statusUsesThePrefixRatherThanTheSentTagAndDecodesPaddedStats() {
-        val exchange = RepeaterAdminExchange(key, login = false)
+        val exchange = RepeaterAdminExchange(key, RepeaterAdminRequest.Status)
         val status = statusReply()
         exchange.receive(loginReply(1, 3), 123)
         exchange.receive(status.copyOf(63), 123)

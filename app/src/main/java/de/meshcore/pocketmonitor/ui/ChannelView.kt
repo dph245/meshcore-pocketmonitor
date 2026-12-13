@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -48,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.meshcore.pocketmonitor.R
 import de.meshcore.pocketmonitor.ble.PrivateSender
 import de.meshcore.pocketmonitor.ble.ChannelManagementStatus
 import de.meshcore.pocketmonitor.protocol.ChannelReference
@@ -114,10 +118,16 @@ internal fun ChannelView(
     val privateSender = if (contactConversation) {
         model.privateSender.collectAsStateWithLifecycle().value?.takeIf { it.companion == companion }
     } else null
-    val liveContacts = if (kind == ConversationKind.ROOM) {
+    val knownContacts = if (contactConversation) {
         model.connectionStatus.collectAsStateWithLifecycle().value.contacts
             .takeIf { it.journalName == companion }?.book?.list?.contacts.orEmpty()
-    } else privateSender?.contacts.orEmpty()
+    } else emptyList()
+    val liveContacts = if (kind == ConversationKind.ROOM) knownContacts else privateSender?.contacts.orEmpty()
+    val favorites = remember(knownContacts, kind) {
+        knownContacts.mapNotNullTo(mutableSetOf()) { contact ->
+            (PRIVATE_ID_PREFIX + contact.publicKey).takeIf { contact.isFavorite && kind.includes(contact) }
+        }
+    }
     val roomSenderNames = remember(kind, liveContacts) {
         if (kind == ConversationKind.ROOM) RoomServer.senderNames(liveContacts) else emptyMap()
     }
@@ -155,7 +165,7 @@ internal fun ChannelView(
             }
         }
     }
-    val channels = remember(previews, liveContacts, kind, order, unread) {
+    val channels = remember(previews, liveContacts, kind, order, unread, favorites) {
         val historical = previews.orEmpty()
         val existing = historical.mapTo(mutableSetOf()) { it.channel.identity }
         val new = liveContacts.mapNotNull { contact ->
@@ -165,7 +175,7 @@ internal fun ChannelView(
                 HistoryChannel(id, contact.name.ifBlank { contact.publicKey.take(12) }, null), null,
             )
         }
-        (historical + new).sortedWith(order.comparator(unread))
+        (historical + new).sortedWith(order.comparator(unread, favorites))
     }
     val channel = channels.firstOrNull { it.channel.identity == selectedIdentity }?.channel
     val visibleChannels = remember(channels, contactQuery, contactConversation) {
@@ -295,6 +305,14 @@ internal fun ChannelView(
                                     if (item.identity in unread) UnreadDot()
                                     Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (item.identity in favorites) {
+                                        Icon(
+                                            painterResource(R.drawable.ic_contact_star),
+                                            contentDescription = "Favorit",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                     when {
                                         contactConversation ->
                                             Text(item.identity.substringAfterLast(':').take(12), style = MaterialTheme.typography.labelSmall)
@@ -339,9 +357,10 @@ internal enum class ConversationOrder(val label: String) {
     ALPHABETICAL("A–Z"),
     LAST_INCOMING("Letzter Eingang");
 
-    fun comparator(unread: Set<String>): Comparator<ChannelPreview> {
+    fun comparator(unread: Set<String>, favorites: Set<String> = emptySet()): Comparator<ChannelPreview> {
         val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
         val priority = compareByDescending<ChannelPreview> { it.channel.identity in unread }
+            .thenByDescending { it.channel.identity in favorites }
         val ordering = if (this == LAST_INCOMING) priority.thenByDescending { it.channel.lastIncoming }
             else priority
         return ordering.thenComparator { left, right -> collator.compare(left.channel.name, right.channel.name) }
