@@ -10,6 +10,7 @@ import de.meshcore.pocketmonitor.protocol.RadioChannel
 import de.meshcore.pocketmonitor.rx.JournalSnapshot
 import de.meshcore.pocketmonitor.rx.RxFrame
 import de.meshcore.pocketmonitor.rx.RxRow
+import de.meshcore.pocketmonitor.ui.ChannelMessage
 import de.meshcore.pocketmonitor.ui.LiveSnapshot
 import de.meshcore.pocketmonitor.ui.scopeLabel
 import java.security.MessageDigest
@@ -91,6 +92,10 @@ class ChannelDecodingTest {
         val bytes = requireNotNull(javaClass.getResourceAsStream("/rf/group-scoped.hex"))
             .bufferedReader().use { it.readText().trim().hexToByteArray() }
         assertEquals("Scope #de-ni", MeshPacketDecoder.decode(bytes).scopeLabel())
+        val message = ChannelMessage(1, null, 0, "Test", "", receptionCount = 2,
+            receivedScope = MeshPacketDecoder.decode(bytes).scopeLabel())
+        assertEquals("2 Empfänge · Scope #de-ni", message.receptionLabel)
+        assertEquals("Vom Companion abgeholt", message.copy(receptionCount = 0, synchronized = true).receptionLabel)
         val changed = bytes.copyOf().apply { this[lastIndex] = 0 }
         assertEquals("Unbekannter Scope 0x5BF1", MeshPacketDecoder.decode(changed).scopeLabel())
         val zero = bytes.copyOf().apply { this[1] = 0; this[2] = 0 }

@@ -20,6 +20,7 @@ internal data class ChannelMessage(
     val unread: Boolean = false,
     val privateAttempts: Int? = null,
     val privateRoute: PrivateSendRoute? = null,
+    val receivedScope: String? = null,
 ) {
     val senderLabel: String get() = sender ?: "Unbekannter Absender"
     val privateProgressLabel: String? get() = privateAttempts?.let { count ->
@@ -30,7 +31,8 @@ internal data class ChannelMessage(
     val receptionLabel: String get() {
         if (receptionCount == 0L && synchronized) return "Vom Companion abgeholt"
         val radio = if (receptionCount == 1L) "1 Empfang" else "$receptionCount Empfänge"
-        return if (synchronized) "$radio · vom Companion abgeholt" else radio
+        val source = if (synchronized) "$radio · vom Companion abgeholt" else radio
+        return receivedScope?.let { "$source · $it" } ?: source
     }
 }
 

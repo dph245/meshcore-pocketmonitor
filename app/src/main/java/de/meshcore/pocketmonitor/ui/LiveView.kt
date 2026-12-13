@@ -289,6 +289,7 @@ private fun RadioRow(display: RadioDisplay, type: PacketType?, dark: Boolean, on
                 Modifier.weight(1f), maxLines = 1)
             val signalStyle = typography.labelMedium.copy(fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
             ListRowText(display.signal, signalStyle)
+            SnrBars(display.snrDb)
         }
         display.messageByline?.let { ListRowText(it, typography.labelMedium) }
         display.messageText?.let { ListRowText(it, typography.bodyMedium) }

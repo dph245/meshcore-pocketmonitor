@@ -1,5 +1,6 @@
 package de.meshcore.pocketmonitor.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,8 +59,13 @@ internal fun LiveRepeaterView(model: MonitorViewModel, companion: String?, conne
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text(row.name, style = MaterialTheme.typography.titleSmall)
                     val time = clock.format(Instant.ofEpochMilli(row.receivedAt))
-                    Text("$time · ${row.rssi} dBm RSSI · ${row.snr} dB SNR · ${row.count}×",
-                        style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("$time · ${row.rssi} dBm RSSI · ${row.snr} dB SNR",
+                            Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
+                        SnrBars(row.snr)
+                        Text("· ${row.count}×", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 HorizontalDivider()
             }

@@ -23,6 +23,7 @@ import de.meshcore.pocketmonitor.protocol.PacketType
 import de.meshcore.pocketmonitor.ui.ChannelMessage
 import de.meshcore.pocketmonitor.ui.channelClock
 import de.meshcore.pocketmonitor.ui.decodeRadioRow
+import de.meshcore.pocketmonitor.ui.scopeLabel
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
@@ -470,6 +471,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         companion: String, identity: String, before: MessageCursor?, limit: Int = CHAT_PAGE_SIZE,
         includeUnreadThrough: Boolean = false,
         roomSenderNames: Map<String, String> = emptyMap(),
+        decoding: ChannelDecoding = ChannelDecoding.default,
     ): HistoryPage<ChannelMessage> {
         // Capture the receipt boundary first so a concurrent arrival stays unread until loaded.
         val unreadThrough = if (includeUnreadThrough && before == null) {
@@ -489,7 +491,11 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                 group_send.scope, group_send.status, group_send.channel_name, group_send.created_at,
                 CASE WHEN group_send.message_id IS NOT NULL THEN
                     (SELECT count(*) FROM group_repeat WHERE send_id = message.id)
-                END, private_send.status, message.unread, private_send.attempts, private_send.last_route
+                END, private_send.status, message.unread, private_send.attempts, private_send.last_route,
+                CASE WHEN receptions > 0 AND group_send.message_id IS NULL THEN
+                    (SELECT frame FROM rx WHERE message_id = message.id AND code = ${CompanionProtocol.RF_LOG}
+                     ORDER BY rx.id LIMIT 1)
+                END
             FROM message LEFT JOIN group_send ON group_send.message_id = message.id
                 LEFT JOIN private_send ON private_send.message_id = message.id
             WHERE message.companion = ? AND channel = ? $boundary
@@ -511,7 +517,10 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                     if (isNull(7)) null else OutgoingGroup(getString(7), GroupSendStatus.valueOf(getString(8)),
                         getLong(11), getString(9), getLong(10)),
                     getString(12)?.let(PrivateSendStatus::valueOf), getInt(13) != 0,
-                    if (isNull(14)) null else getInt(14), getString(15)?.let(PrivateSendRoute::valueOf))
+                    if (isNull(14)) null else getInt(14), getString(15)?.let(PrivateSendRoute::valueOf),
+                    receivedScope = getBlob(16)?.let { frame ->
+                        decodeRadioRow(RxRow(0, RxFrame(0, frame)), decoding).packet?.scopeLabel()
+                    })
             }
         }
         return HistoryPage(rows.take(limit).asReversed(), rows.size > limit, unreadThrough)

@@ -9,7 +9,7 @@ Native Android-App in Kotlin und Jetpack Compose. Die App verbindet sich per Blu
 adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
 ```
 
-Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.4.0-debug.apk`.
+Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.4.1-debug.apk`.
 
 Die kompakte Icon-Leiste enthält **Live-Funk** (Funkwellen), **DISCOVER** (Lupe), **Nachrichten** (Sprechblase) und **Verbindung** (Zahnrad). Langes Drücken zeigt den Namen; Screenreader lesen die Tab-Namen und ungelesenen Hinweise vor. Auch die Untertabs nutzen Icons. Beim ersten Öffnen erscheint **Verbindung** mit Gerätesuche, Verbinden/Trennen, Kontakten, Akku, Noise Floor und **Display aktiv halten**.
 
@@ -102,6 +102,7 @@ Bei Flood-Paketen zeigt die App die bereits aufgezeichneten Hops. Bei Direct-Pak
 ### Öffentlicher Kanaltext und Scopes
 
 - **Live-Funk** zeigt für entschlüsselte `GRP_TXT` den Kanal, den im Text angegebenen Absender und die Nachricht. Die Details enthalten auch den Nachrichtenzeitstempel und die Kanal-MAC. Der Absendername ist eine Angabe des Senders und kann von jedem mit Kanalschlüssel gesetzt werden.
+- Im **Kanalchat** steht der Scope neben der Empfangszahl, etwa „2 Empfänge · Scope #de-ni“. PocketMonitor wertet dafür den ersten noch gespeicherten Funkframe der Nachricht aus. Unbekannte Codes und mehrdeutige Treffer sind gekennzeichnet. „Ohne Scope“ bezeichnet einen Empfang ohne Scope. Bei reinem Warteschlangenabruf oder nach Ablauf der Funkaufbewahrung fehlt die Angabe.
 - `Public` funktioniert mit dem bekannten Standardschlüssel unabhängig von der Slotbelegung. Nach der Initialisierung liest PocketMonitor die in `DEVICE_INFO` gemeldeten Slots einzeln mit `GET_CHANNEL` (`0x1F`, BLE-MTU ≥ 53). Ein belegter Hashtag-Slot wird für die öffentliche Entschlüsselung übernommen, wenn seine 16 Schlüsselbytes den ersten 16 Bytes von SHA-256 über den UTF-8-Namen einschließlich `#` entsprechen. Im Live-Funk bleiben Privatkanäle als verschlüsselte Pakete sichtbar. Der Kanal-Hash ist das erste Byte von SHA-256 über den Schlüssel. Bei Hash-Kollisionen prüft der Decoder die zweibytegekürzte HMAC-SHA256 über den Ciphertext mit den passenden öffentlichen Schlüsseln. AES-128-ECB liefert Unix-Zeit (32 Bit LE), Text-Flags und den gegebenenfalls nullaufgefüllten UTF-8-Text. [Companion-Protokoll](https://docs.meshcore.io/companion_protocol/), [Firmware-Kryptografie](https://github.com/meshcore-dev/MeshCore/blob/main/src/Utils.cpp)
 - Bei Transport-Routen prüft die App den ersten Transportcode gegen bekannte öffentliche Regionsnamen und den über `GET_DEFAULT_FLOOD_SCOPE` (`0x40`, Protokollversion ≥ 10, BLE-MTU ≥ 51) gelieferten Companion-Scope. Der 16-Bit-Code ist paketabhängig. Er stammt aus HMAC-SHA256 über Pakettyp und Funk-Payload mit dem Scope-Schlüssel. Mehrere Treffer werden als mehrdeutig angezeigt. Für unbekannte Scopes bleiben der Hexcode und in den Details auch der zweite Transportcode sichtbar. `0x0000` steht für den Wildcard-Scope. [TransportKeyStore.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/TransportKeyStore.cpp), [RegionMap.cpp](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/RegionMap.cpp)
 
@@ -116,6 +117,14 @@ Der Roomserver schickt verfügbare Beiträge, die PocketMonitor über die Compan
 **Nachrichten → Privat** unterstützt ausgehende Nachrichten mit ACK-Status und konfigurierbaren Wiederholungen.
 **Live-Funk → Repeater** zeigt lokal zugeordnete Repeater-Empfänge der letzten 30 Sekunden.
 [Companion-Routing, Zuordnungsregeln und Funkprüfungen](docs/private-send-live-repeaters.md)
+
+In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in dB. Fehlt der Messwert, bleiben die Balken ausgeblendet.
+
+| SNR | Anzeige |
+|---|---|
+| Bis einschließlich −3 dB | Ein roter Balken |
+| Über −3 bis einschließlich 0 dB | Zwei orange Balken |
+| Über 0 dB | Drei grüne Balken |
 
 ## DISCOVER
 

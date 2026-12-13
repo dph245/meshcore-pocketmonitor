@@ -327,6 +327,7 @@ class HistoryInstrumentation : Instrumentation() {
         check(history.messages(other, public.identity, null).rows.single().receptionCount == 1L)
         val received = history.messages(id, public.identity, null).rows.single()
         check(received.receptionCount == 2L)
+        check(received.receivedScope == "Ohne Scope")
         check(history.groupReceptionPaths(id, received.sequence) ==
             mapOf(emptyList<String>() to 1, listOf("2A2B", "B2A1") to 1))
         check(history.groupReceptionPaths(other, received.sequence).isEmpty())

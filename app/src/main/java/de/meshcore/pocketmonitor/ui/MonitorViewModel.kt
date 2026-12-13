@@ -425,7 +425,8 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     fun channelMessages(
         companion: String, channel: String, before: MessageCursor?, limit: Int, includeUnreadThrough: Boolean = false,
         roomSenderNames: Map<String, String> = emptyMap(),
-    ) = history.messages(companion, channel, before, limit, includeUnreadThrough, roomSenderNames)
+    ) = history.messages(companion, channel, before, limit, includeUnreadThrough, roomSenderNames,
+        connection.channelDecoding(companion) ?: ChannelDecoding.default)
 
     // Called by the live view's single IO reader.
     private var publicChannels: Pair<String, List<HistoryChannel>>? = null
