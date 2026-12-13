@@ -33,6 +33,32 @@ internal data class QueuedMessage(
         fun mayBeTruncated(size: Int, mtu: Int): Boolean =
             mtu < CompanionProtocol.FULL_FRAME_MTU && size == mtu - 3
 
+        fun isCliFrame(frame: ByteArray): Boolean {
+            val start = contactAddressStart(frame) ?: return false
+            return when (frame.getOrNull(start + 7)) {
+                RepeaterCli.DATA_TYPE, RepeaterCli.COMMAND_TYPE -> true
+                else -> false
+            }
+        }
+
+        fun cliReply(
+            frame: ByteArray, key: String, prefix: String, mayBeTruncated: Boolean,
+        ): Result<String?>? {
+            val start = contactAddressStart(frame) ?: return null
+            val pathOffset = start + 6
+            if (frame.getOrNull(pathOffset + 1) != RepeaterCli.DATA_TYPE ||
+                frame.toHexString(start, pathOffset, HexFormat.UpperCase) != key.take(12)
+            ) return null
+            return RepeaterCli.replyText(frame, pathOffset + 6, prefix, mayBeTruncated)
+        }
+
+        private fun contactAddressStart(frame: ByteArray): Int? =
+            when (frame.firstOrNull()?.toInt()?.and(0xff)) {
+                CONTACT -> 1
+                CONTACT_V3 -> 4
+                else -> null
+            }
+
         fun decode(frame: ByteArray): QueuedMessage? {
             val code = frame.firstOrNull()?.toInt()?.and(0xff)
             val addressStart = when (code) {
@@ -46,7 +72,7 @@ internal data class QueuedMessage(
             val timestampEnd = timestampOffset + 4
             if (frame.size < timestampEnd) return null
             val type = frame[pathOffset + 1].toInt()
-            if (type != 0 && !(private && type == 2)) return null // CLI and binary data are journal-only.
+            if (type != 0 && !(private && type == 2)) return null
             val textOffset = timestampEnd + if (type == 2) 4 else 0
             if (frame.size < textOffset) return null
             val text = try {
@@ -74,7 +100,7 @@ internal data class QueuedMessage(
 internal class MessageSyncStep {
     var writeComplete = false
         private set
-    private var entryCommitted = false
+    private var entryHandled = false
     private var replyCode: Int? = null
     val receivedReply: Boolean get() = replyCode != null
 
@@ -86,18 +112,18 @@ internal class MessageSyncStep {
             CompanionProtocol.ERROR, CompanionProtocol.DISABLED -> Result.REJECTED
             INVALID_REPLY -> Result.MALFORMED
             null -> null
-            else -> Result.NEXT.takeIf { entryCommitted }
+            else -> Result.NEXT.takeIf { entryHandled }
         }
 
     fun acknowledgeWrite() {
         writeComplete = true
     }
 
-    fun entryCommitted() {
-        entryCommitted = true
+    fun entryHandled() {
+        entryHandled = true
     }
 
-    // True only for a newly accepted queue entry that must be committed to the journal.
+    // True only for a newly accepted queue entry. The caller handles it before requesting the next entry.
     fun receive(frame: ByteArray): Boolean {
         if (replyCode != null) return false
         val code = frame.firstOrNull()?.toInt()?.and(0xff)

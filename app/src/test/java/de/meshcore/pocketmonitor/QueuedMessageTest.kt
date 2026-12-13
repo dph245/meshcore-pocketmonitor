@@ -54,7 +54,7 @@ class QueuedMessageTest {
             assertTrue(step.receive("0803ff0001000000".hexToByteArray()))
             assertFalse(step.receive(byteArrayOf(0x0a)))
             assertNull(step.result)
-            step.entryCommitted()
+            step.entryHandled()
             if (!ackFirst) {
                 assertNull(step.result)
                 step.acknowledgeWrite()

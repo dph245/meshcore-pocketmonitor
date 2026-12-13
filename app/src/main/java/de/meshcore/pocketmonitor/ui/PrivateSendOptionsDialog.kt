@@ -77,12 +77,7 @@ internal fun PrivateSendOptionsDialog(
                 RetryOptions("Flood-Retries", flood) { flood = it }
                 Text("Zusätzliche Versuche nach dem ersten Versuch der jeweiligen Phase.",
                     style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = reset, onCheckedChange = { reset = it })
-                    Text("Flood-Fallback nach den Direct-Versuchen")
-                }
-                if (reset) Text("Für den Flood-Fallback wird der Kontaktpfad am Companion zurückgesetzt.",
-                    style = MaterialTheme.typography.bodySmall)
+                FloodFallbackOption(reset) { reset = it }
                 Box {
                     TextButton(onClick = { scopeMenu = true }) {
                         Text("Flood-Scope · ${if (custom) "Eigener Scope" else scope} ▾")
@@ -111,20 +106,7 @@ internal fun PrivateSendOptionsDialog(
                 }
                 HorizontalDivider()
                 Text("Routing", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = !manual, onClick = { manual = false }, label = { Text("AUTO") })
-                    FilterChip(selected = manual, onClick = {
-                        if (route == null) editRoute = true else manual = true
-                    }, label = { Text("MANUELL") })
-                }
-                if (manual) route?.let { Text(it.hops.joinToString(" → ")) }
-                if (!manual && route != null) {
-                    Text("AUTO übernimmt den gelernten Pfad des Companions. Ein zuvor von PocketMonitor gesetzter Pfad wird beim nächsten Versand zurückgesetzt.",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                if (manual || route != null) {
-                    TextButton(onClick = { editRoute = true }) { Text("Pfad bearbeiten") }
-                }
+                DirectRoutingOptions(manual, route, onModeChange = { manual = it }, onEdit = { editRoute = true })
             }
         },
         confirmButton = {
@@ -138,7 +120,7 @@ internal fun PrivateSendOptionsDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RetryOptions(label: String, selected: Int, select: (Int) -> Unit) {
+internal fun RetryOptions(label: String, selected: Int, select: (Int) -> Unit) {
     Text(label, style = MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(PrivateRetryOptions.MAX_ATTEMPTS) { count ->
@@ -147,9 +129,43 @@ private fun RetryOptions(label: String, selected: Int, select: (Int) -> Unit) {
     }
 }
 
+@Composable
+internal fun FloodFallbackOption(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = enabled, onCheckedChange = onChange)
+        Text("Flood-Fallback nach den Direct-Versuchen")
+    }
+    if (enabled) Text("Für den Flood-Fallback wird der Kontaktpfad am Companion zurückgesetzt.",
+        style = MaterialTheme.typography.bodySmall)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PrivateRouteEditor(
+internal fun DirectRoutingOptions(
+    manual: Boolean,
+    route: PrivateRoute?,
+    onModeChange: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = !manual, onClick = { onModeChange(false) }, label = { Text("AUTO") })
+        FilterChip(selected = manual, onClick = {
+            if (route == null) onEdit() else onModeChange(true)
+        }, label = { Text("MANUELL") })
+    }
+    if (manual) route?.let { Text(it.hops.joinToString(" → ")) }
+    if (!manual && route != null) {
+        Text("AUTO verwendet den Pfad des Companions. Ein zuvor von PocketMonitor gesetzter Pfad wird beim nächsten Sendevorgang zurückgesetzt.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    if (manual || route != null) {
+        TextButton(onClick = onEdit) { Text("Pfad bearbeiten") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PrivateRouteEditor(
     route: PrivateRoute?,
     repeaters: List<CompanionContact>,
     firmware: Int?,

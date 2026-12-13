@@ -81,12 +81,58 @@ internal sealed interface RepeaterAdminReply {
     data class Login(val access: RepeaterAccess?) : RepeaterAdminReply
     data class Status(val status: RepeaterStatus, val receivedAtMs: Long) : RepeaterAdminReply
     data class Neighbours(val page: RepeaterNeighbourPage) : RepeaterAdminReply
+    data class Cli(val output: Result<String?>) : RepeaterAdminReply
 }
 
 internal sealed interface RepeaterAdminRequest {
     data object Login : RepeaterAdminRequest
     data object Status : RepeaterAdminRequest
     data class Neighbours(val query: RepeaterNeighbourQuery) : RepeaterAdminRequest
+    data class Cli(val prefix: String) : RepeaterAdminRequest
+}
+
+internal enum class RepeaterPathStep { SEND, INSTALL, RESET, UNCONFIRMED, CHANGED }
+
+internal class RepeaterRouting(private val options: PrivateRetryOptions) {
+    private val retry = PrivateRetry(options)
+    private var resetForFlood = false
+    private var expectedFlood: Boolean? = null
+    val route: PrivateRoute? get() = options.activeRoute.takeUnless { retry.floodPhase }
+    val attempt: Int get() = retry.attempt
+
+    fun prepare(step: PrivateSendStep) {
+        resetForFlood = step == PrivateSendStep.RESET_PATH
+        if (resetForFlood) retry.pathReset()
+        expectedFlood = when {
+            retry.floodPhase -> true
+            route != null || attempt > 0 -> false
+            else -> null
+        }
+    }
+
+    fun pathStep(signature: String?, appInstalled: Boolean, verifying: Boolean): RepeaterPathStep {
+        val flood = signature == null
+        val manual = route
+        return when {
+            verifying && signature != manual?.signature -> RepeaterPathStep.UNCONFIRMED
+            manual != null && signature != manual.signature -> RepeaterPathStep.INSTALL
+            resetForFlood && !flood -> RepeaterPathStep.RESET
+            unexpectedRoute(flood) -> RepeaterPathStep.CHANGED
+            manual == null && appInstalled ->
+                if (expectedFlood == false) RepeaterPathStep.CHANGED else RepeaterPathStep.RESET
+            else -> RepeaterPathStep.SEND
+        }
+    }
+
+    fun confirmedPath(flood: Boolean) {
+        expectedFlood = flood
+    }
+
+    fun unexpectedRoute(flood: Boolean): Boolean = expectedFlood?.let { it != flood } == true
+
+    fun accepted(receipt: PrivateSendReceipt) = retry.receipt(receipt)
+
+    fun next(): PrivateSendStep = retry.next()
 }
 
 /** Login and status pushes have a key prefix. Binary requests use the tag from SENT. */
@@ -95,9 +141,16 @@ internal class RepeaterAdminExchange(val key: String, private val request: Repea
     private var received: RepeaterAdminReply? = null
     private val earlyNeighbourPages = mutableMapOf<Long, RepeaterNeighbourPage>()
     val result: RepeaterAdminReply? get() = received.takeIf { receipt != null }
+    val sentViaFlood: Boolean get() = receipt?.flood == true
+
+    fun receiveCli(frame: ByteArray, mayBeTruncated: Boolean) {
+        if (request !is RepeaterAdminRequest.Cli || received != null) return
+        val output = QueuedMessage.cliReply(frame, key, request.prefix, mayBeTruncated) ?: return
+        received = RepeaterAdminReply.Cli(output)
+    }
 
     fun receive(frame: ByteArray, receivedAtMs: Long) {
-        if (received != null) return
+        if (received != null || request is RepeaterAdminRequest.Cli) return
         if (request is RepeaterAdminRequest.Neighbours) {
             val (tag, page) = request.query.response(frame, receivedAtMs) ?: return
             val sent = receipt
@@ -125,7 +178,7 @@ internal class RepeaterAdminExchange(val key: String, private val request: Repea
 
     fun accept(frame: ByteArray): PrivateSendReceipt? {
         val sent = PrivateSendReceipt.decode(frame) ?: return null
-        if (sent.estimateMs !in 0..600_000 ||
+        if (sent.estimateMs !in 0..600_000 || (request is RepeaterAdminRequest.Cli && sent.token != 0L) ||
             (request == RepeaterAdminRequest.Login && frame.toHexString(2, 6, HexFormat.UpperCase) != key.take(8))
         ) return null
         receipt = sent

@@ -47,9 +47,15 @@ internal sealed interface CompanionAction {
     class LoginRoom(val key: String, val command: ByteArray, val authenticated: (() -> Unit)? = null) : CompanionAction
     sealed interface Repeater : CompanionAction {
         val key: String
-        class Login(override val key: String, val command: ByteArray) : Repeater
-        data class ReadStatus(override val key: String) : Repeater
-        data class ReadNeighbours(override val key: String, val offset: Int) : Repeater
+        val options: PrivateRetryOptions
+        class Login(override val key: String, val command: ByteArray, override val options: PrivateRetryOptions) : Repeater
+        data class ReadStatus(override val key: String, override val options: PrivateRetryOptions) : Repeater
+        data class ReadNeighbours(
+            override val key: String, val offset: Int, override val options: PrivateRetryOptions,
+        ) : Repeater
+        class RunCli(override val key: String, val text: String, routing: PrivateRetryOptions) : Repeater {
+            override val options = routing.copy(pathAttempts = 1, floodAttempts = 1, resetPathForFlood = false)
+        }
     }
     data class LogoutRoom(val key: String) : CompanionAction
     data class ReadRoomClock(val key: String) : CompanionAction

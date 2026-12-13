@@ -31,10 +31,11 @@ internal data class CompanionContact(
         const val FAVORITE_FLAG = 0x01
         const val TYPE_REPEATER = 2
         const val TYPE_ROOM_SERVER = 3
+        const val FRAME_SIZE = 148
 
         // MyMesh::writeContactRespFrame, including the response code.
         fun decode(frame: ByteArray): CompanionContact? {
-            if (frame.size != 148) return null
+            if (frame.size != FRAME_SIZE) return null
             val fields = ByteBuffer.wrap(frame, 132, 16).order(ByteOrder.LITTLE_ENDIAN)
             val nameEnd = (100 until 132).firstOrNull { frame[it] == 0.toByte() } ?: 132
             return CompanionContact(

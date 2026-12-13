@@ -77,7 +77,7 @@ internal fun RepeaterAdminView(
                     Text(selected.publicKey, style = MaterialTheme.typography.bodySmall)
                     status.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     RepeaterAdminControls(
-                        selected.publicKey, companion, management.session,
+                        selected, companion, management,
                         management.available && !management.busy && !status.loading && status.canRefresh,
                         model, repeaters,
                     )

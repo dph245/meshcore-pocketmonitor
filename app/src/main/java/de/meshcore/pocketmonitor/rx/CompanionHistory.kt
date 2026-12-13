@@ -351,6 +351,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
 
     fun appendQueued(companion: String, session: String, item: Received, slots: List<ChannelSlot>,
                      contactsByPrefix: Map<String, List<CompanionContact>>, decodeText: Boolean = true) {
+        if (!item.frame.isJournalable()) return
         val database = db
         val queued = if (decodeText) QueuedMessage.decode(item.frame.bytes) else null
         val inserted = database.inTransaction {
@@ -752,7 +753,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
 internal fun RxFrame.isJournalable(): Boolean = when (code) {
     ChannelQuery.CHANNEL_INFO, ChannelQuery.DEFAULT_FLOOD_SCOPE, CompanionManagement.CLI_REPLY,
     CompanionProtocol.PRIVATE_KEY_REPLY, CompanionProtocol.Command.DEVICE_QUERY.expectedReply -> false
-    else -> true
+    else -> !QueuedMessage.isCliFrame(bytes)
 }
 
 internal fun decodeMessage(frame: RxFrame, decoding: ChannelDecoding): DecodedMessage? {

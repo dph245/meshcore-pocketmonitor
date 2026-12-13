@@ -1,19 +1,27 @@
 package de.meshcore.pocketmonitor
 
 import de.meshcore.pocketmonitor.protocol.CompanionRead
+import de.meshcore.pocketmonitor.protocol.PrivateRetryOptions
+import de.meshcore.pocketmonitor.protocol.PrivateRoute
 import de.meshcore.pocketmonitor.protocol.PrivateSend
+import de.meshcore.pocketmonitor.protocol.PrivateSendReceipt
+import de.meshcore.pocketmonitor.protocol.PrivateSendStep
 import de.meshcore.pocketmonitor.protocol.RepeaterAccess
 import de.meshcore.pocketmonitor.protocol.RepeaterAdmin
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminExchange
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminReply
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminRequest
+import de.meshcore.pocketmonitor.protocol.RepeaterPathStep
+import de.meshcore.pocketmonitor.protocol.RepeaterRouting
 import de.meshcore.pocketmonitor.protocol.RepeaterStatus
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RepeaterAdminTest {
@@ -96,6 +104,55 @@ class RepeaterAdminTest {
             ), 123),
             exchange.result,
         )
+    }
+
+    @Test
+    fun manualRouteUsesDirectBudgetBeforeVerifiedFloodFallback() {
+        val route = checkNotNull(PrivateRoute.create(2, listOf("AABB", "CCDD")))
+        val routing = RepeaterRouting(PrivateRetryOptions(
+            pathAttempts = 2, floodAttempts = 2, resetPathForFlood = true, manualRouting = true, manualRoute = route,
+        ))
+        routing.prepare(PrivateSendStep.SEND)
+        assertEquals(RepeaterPathStep.INSTALL, routing.pathStep(null, appInstalled = false, verifying = false))
+        assertEquals(RepeaterPathStep.UNCONFIRMED, routing.pathStep(null, appInstalled = false, verifying = true))
+        assertEquals(RepeaterPathStep.SEND, routing.pathStep(route.signature, appInstalled = true, verifying = true))
+        assertTrue(routing.unexpectedRoute(flood = true))
+        routing.accepted(PrivateSendReceipt(false, 1, 10))
+        assertEquals(PrivateSendStep.SEND, routing.next())
+
+        routing.prepare(routing.next())
+        assertEquals(route, routing.route)
+        routing.accepted(PrivateSendReceipt(false, 2, 10))
+        assertEquals(PrivateSendStep.RESET_PATH, routing.next())
+        routing.prepare(routing.next())
+        assertNull(routing.route)
+        assertEquals(RepeaterPathStep.RESET, routing.pathStep(route.signature, appInstalled = true, verifying = false))
+        assertEquals(RepeaterPathStep.UNCONFIRMED, routing.pathStep(route.signature, appInstalled = true, verifying = true))
+        assertEquals(RepeaterPathStep.SEND, routing.pathStep(null, appInstalled = false, verifying = true))
+        assertFalse(routing.unexpectedRoute(flood = true))
+        routing.accepted(PrivateSendReceipt(true, 3, 10))
+        assertEquals(PrivateSendStep.SEND, routing.next())
+
+        routing.prepare(routing.next())
+        assertEquals(RepeaterPathStep.CHANGED, routing.pathStep(route.signature, appInstalled = false, verifying = false))
+        assertEquals(RepeaterPathStep.SEND, routing.pathStep(null, appInstalled = false, verifying = false))
+        routing.accepted(PrivateSendReceipt(true, 4, 10))
+        assertEquals(PrivateSendStep.DONE, routing.next())
+    }
+
+    @Test
+    fun autoPreservesLearnedPathAndARequestStartingWithFloodUsesFloodBudget() {
+        val routing = RepeaterRouting(PrivateRetryOptions(pathAttempts = 1, floodAttempts = 2))
+        routing.prepare(PrivateSendStep.SEND)
+        assertEquals(RepeaterPathStep.SEND, routing.pathStep("1:AA", appInstalled = false, verifying = false))
+        assertEquals(RepeaterPathStep.RESET, routing.pathStep("1:AA", appInstalled = true, verifying = false))
+        routing.confirmedPath(flood = true)
+        routing.accepted(PrivateSendReceipt(true, 1, 10))
+        assertEquals(PrivateSendStep.SEND, routing.next())
+        routing.prepare(routing.next())
+        assertTrue(routing.unexpectedRoute(flood = false))
+        routing.accepted(PrivateSendReceipt(true, 2, 10))
+        assertEquals(PrivateSendStep.DONE, routing.next())
     }
 
     private fun loginReply(adminFlag: Int, permissions: Int): ByteArray =

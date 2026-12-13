@@ -28,8 +28,11 @@ import de.meshcore.pocketmonitor.protocol.RepeaterAdmin
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminExchange
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminReply
 import de.meshcore.pocketmonitor.protocol.RepeaterAdminRequest
+import de.meshcore.pocketmonitor.protocol.RepeaterCli
 import de.meshcore.pocketmonitor.protocol.RepeaterNeighbourPage
 import de.meshcore.pocketmonitor.protocol.RepeaterNeighbourQuery
+import de.meshcore.pocketmonitor.protocol.RepeaterPathStep
+import de.meshcore.pocketmonitor.protocol.RepeaterRouting
 import de.meshcore.pocketmonitor.protocol.RepeaterStatus
 import de.meshcore.pocketmonitor.protocol.RoomServer
 import de.meshcore.pocketmonitor.protocol.PrivateRetryOptions
@@ -142,6 +145,7 @@ internal data class ManagementStatus(
     val session: String,
     val scopeName: String?,
     val cliTextLimit: Int?,
+    val repeaterCliTextLimit: Int?,
     val busy: Boolean,
     val available: Boolean,
     val position: CompanionPosition?,
@@ -173,6 +177,19 @@ private class ManagementTransaction(
     var channelChange: ChannelChange? = null
     var verifyingChannel = false
     var repeaterExchange: RepeaterAdminExchange? = null
+    var repeaterCommand: RepeaterCommand? = null
+}
+
+private class RepeaterCommand(
+    val bytes: ByteArray, val request: RepeaterAdminRequest, val routing: RepeaterRouting,
+) {
+    var verifyingPath = false
+
+    fun routeMismatch(flood: Boolean): String? = when {
+        !routing.unexpectedRoute(flood) -> null
+        flood -> "Der Companion hat den Repeater-Befehl über Flood statt Direct angenommen."
+        else -> "Der Companion hat den Repeater-Befehl über Direct statt Flood angenommen."
+    }
 }
 
 internal data class GroupSender(
@@ -555,6 +572,9 @@ internal class CompanionConnection(private val context: Context, private val his
         private var setupIdentityChanging = false
         private var pendingIdentityFrames: MutableList<RxFrame>? = null
         private var cliSequence = 0
+        private var repeaterCliSequence = Random.nextInt(RepeaterCli.PREFIX_COUNT)
+        private var pendingRepeaterCli: ManagementTransaction? = null
+        private var repeaterCliTimeout: Runnable? = null
         private var firmwareVersion: Int? = null
         private var pathHashWidth: Int? = null
         private var autoAddConfig: CompanionAutoAddConfig? = null
@@ -834,6 +854,14 @@ internal class CompanionConnection(private val context: Context, private val his
                 if (queueEntry) {
                     // A reply may arrive after a timeout while the connection is still open.
                     val mayBeTruncated = !isTcp && QueuedMessage.mayBeTruncated(frame.bytes.size, mtu)
+                    if (QueuedMessage.isCliFrame(frame.bytes)) {
+                        // CLI replies can echo credentials. They must never enter the journal.
+                        (pendingRepeaterCli ?: management)?.repeaterExchange?.receiveCli(frame.bytes, mayBeTruncated)
+                        repeaterCliProgress()
+                        step?.entryHandled()
+                        if (step != null) messageSyncProgress(step)
+                        return@guarded
+                    }
                     val accepted = writer.offerQueued(
                         frame, configuredSlots.toList(), contactsByPrefix, decodeText = !mayBeTruncated,
                     ) {
@@ -845,7 +873,7 @@ internal class CompanionConnection(private val context: Context, private val his
                                     mutableStatus.value = mutableStatus.value.copy(messageSyncError = warning)
                                 }
                                 if (step != null && messageSync === step) {
-                                    step.entryCommitted()
+                                    step.entryHandled()
                                     messageSyncProgress(step)
                                 }
                             }
@@ -1283,6 +1311,11 @@ internal class CompanionConnection(private val context: Context, private val his
                     ?: messageSyncWarning,
             )
             publishCommandState(if (uncertain) state.contacts.copy(canRefresh = false) else state.contacts)
+            if (reason != null && pendingRepeaterCli != null) {
+                finishRepeaterCli(Result.failure(IllegalStateException(
+                    "CLI-Antwort konnte nicht abgerufen werden. Der Befehl kann ausgeführt worden sein.",
+                )))
+            }
         }
 
         private fun pollTelemetryWhenIdle(): Unit = guarded {
@@ -1369,6 +1402,7 @@ internal class CompanionConnection(private val context: Context, private val his
                     discoverSession,
                     if (scopeReadable) defaultScope?.name.orEmpty() else null,
                     CompanionManagement.cliTextLimit(mtu).takeIf { (firmwareVersion ?: 0) >= CompanionManagement.CLI_MIN_VERSION },
+                    RepeaterCli.textLimit(mtu).takeIf { supportsRepeaterCli() },
                     commandBusy() || privateTx != null,
                     !commandChannelUncertain,
                     selfPosition,
@@ -1485,7 +1519,9 @@ internal class CompanionConnection(private val context: Context, private val his
         private fun commandBusy(): Boolean = pending != null || initialMetadataPending || initialTelemetryPending ||
             group != null || privateCommand != null || contactTransfer != null || channelQuery != null ||
             telemetryQuery != null || messageSync != null || searches.history.value.busy || management != null || setupActive ||
-            privatePathQuery != null || traceCommand != null
+            privatePathQuery != null || traceCommand != null || pendingRepeaterCli != null
+
+        private fun supportsRepeaterCli(): Boolean = isTcp || mtu >= QueuedMessage.MIN_BLE_SYNC_MTU
 
         fun watchPrivatePath(session: String, key: String, watching: Boolean) {
             if (session != discoverSession || (!watching && key != watchedPrivateKey)) return
@@ -1699,10 +1735,13 @@ internal class CompanionConnection(private val context: Context, private val his
 
             val tx = ManagementTransaction(action, completed)
             management = tx
-            val prefix = if (action is CompanionAction.RunCli) {
-                val sequence = cliSequence++ % (36 * 36)
-                sequence.toString(36).padStart(2, '0') + "|"
-            } else null
+            val prefix = when (action) {
+                is CompanionAction.RunCli -> RepeaterCli.prefix(cliSequence++ % RepeaterCli.PREFIX_COUNT)
+                is CompanionAction.Repeater.RunCli -> RepeaterCli.prefix(repeaterCliSequence).also {
+                    repeaterCliSequence = (repeaterCliSequence + 1) % RepeaterCli.PREFIX_COUNT
+                }
+                else -> null
+            }
             tx.cliPrefix = prefix
             val neighbourQuery = (action as? CompanionAction.Repeater.ReadNeighbours)?.let {
                 RepeaterNeighbourQuery(it.offset, RepeaterNeighbourQuery.pageSize(mtu))
@@ -1735,6 +1774,8 @@ internal class CompanionConnection(private val context: Context, private val his
                 is CompanionAction.Repeater.Login -> action.command
                 is CompanionAction.Repeater.ReadStatus -> RepeaterAdmin.statusRequest(action.key)
                 is CompanionAction.Repeater.ReadNeighbours -> checkNotNull(neighbourQuery).command(action.key)
+                is CompanionAction.Repeater.RunCli -> RepeaterCli.textBytes(action.text, RepeaterCli.textLimit(mtu))
+                    ?.let { RepeaterCli.command(action.key, checkNotNull(prefix), it) }
                 is CompanionAction.LogoutRoom -> RoomServer.logout(action.key)
                 is CompanionAction.ReadRoomClock -> RoomServer.readTime
                 is CompanionAction.ResetPrivatePath -> PrivateSend.resetPath(action.key)
@@ -1749,7 +1790,8 @@ internal class CompanionConnection(private val context: Context, private val his
             if (command == null) {
                 finishManagement(error = when (action) {
                     is CompanionAction.SetScope -> CompanionManagement.SCOPE_INPUT_ERROR
-                    is CompanionAction.RunCli -> "Ungültiges Kommando oder Längenlimit überschritten."
+                    is CompanionAction.RunCli, is CompanionAction.Repeater.RunCli ->
+                        "Ungültiges Kommando oder Längenlimit überschritten."
                     is CompanionAction.SetPathHashWidth -> "Pfad-Hash-Länge muss 1, 2 oder 3 Byte sein."
                     else -> CompanionManagement.CONTACT_INPUT_ERROR
                 })
@@ -1780,12 +1822,11 @@ internal class CompanionConnection(private val context: Context, private val his
                         is CompanionAction.Repeater.ReadStatus -> RepeaterAdminRequest.Status
                         is CompanionAction.Repeater.ReadNeighbours ->
                             RepeaterAdminRequest.Neighbours(checkNotNull(neighbourQuery))
+                        is CompanionAction.Repeater.RunCli -> RepeaterAdminRequest.Cli(checkNotNull(prefix))
                     }
-                    tx.repeaterExchange = RepeaterAdminExchange(action.key, request)
-                    if (request == RepeaterAdminRequest.Login) {
-                        mutableRepeaterAdmin.value = mutableRepeaterAdmin.value - action.key
-                    }
-                    writeManagement(CompanionRead(command, PrivateSend.SENT))
+                    val repeaterCommand = RepeaterCommand(command, request, RepeaterRouting(action.options))
+                    tx.repeaterCommand = repeaterCommand
+                    prepareRepeaterAttempt(tx, action, repeaterCommand, PrivateSendStep.SEND)
                 }
                 is CompanionAction.ReadRoomClock -> writeManagement(CompanionRead(command, RoomServer.TIME_REPLY))
                 CompanionAction.Reboot -> writeManagement(CompanionRead(command, responseCode = null))
@@ -1801,18 +1842,129 @@ internal class CompanionConnection(private val context: Context, private val his
                 "BLE-MTU für die Anmeldung zu klein."
             action !is CompanionAction.Repeater.Login && action.key !in mutableRepeaterAdmin.value ->
                 "Zuerst am Repeater anmelden."
+            action is CompanionAction.Repeater.RunCli && mutableRepeaterAdmin.value[action.key]?.access != RepeaterAccess.ADMIN ->
+                "Für die CLI mit Admin-Rechten am Repeater anmelden."
+            action is CompanionAction.Repeater.RunCli && !supportsRepeaterCli() ->
+                "Repeater-CLI benötigt BLE-MTU ≥ ${QueuedMessage.MIN_BLE_SYNC_MTU} oder TCP."
             action is CompanionAction.Repeater.ReadStatus && mtu < RepeaterAdmin.STATUS_MTU ->
                 "Repeater-Status benötigt BLE-MTU ≥ ${RepeaterAdmin.STATUS_MTU}."
             action is CompanionAction.Repeater.ReadNeighbours && mtu < RepeaterNeighbourQuery.MIN_MTU ->
                 "Die Nachbarliste benötigt BLE-MTU ≥ ${RepeaterNeighbourQuery.MIN_MTU}."
             action is CompanionAction.Repeater.ReadNeighbours && action.offset !in 0..RepeaterNeighbourQuery.MAX_OFFSET ->
                 "Ungültige Seite der Nachbarliste."
+            (action.options.activeRoute?.width ?: 1) > 1 && (firmwareVersion ?: 0) < PrivateRoute.MULTIBYTE_MIN_VERSION ->
+                "Diese Companion-Firmware unterstützt nur 1-Byte-Pfade."
+            needsRepeaterPathRead(action) && mtu - 3 < CompanionContact.FRAME_SIZE ->
+                "Diese Repeater-Routing-Optionen benötigen BLE-MTU ≥ ${CompanionContact.FRAME_SIZE + 3}."
             else -> null
         }
 
+        private fun needsRepeaterPathRead(action: CompanionAction.Repeater): Boolean =
+            action.options.activeRoute != null || action.options.pathAttempts > 1 ||
+                action.options.floodAttempts > 1 || action.options.resetPathForFlood ||
+                installedPrivateRoutes.contains(privateRouteKey(action.key))
+
+        private fun prepareRepeaterAttempt(
+            tx: ManagementTransaction, action: CompanionAction.Repeater, command: RepeaterCommand, step: PrivateSendStep,
+        ) {
+            val unavailable = repeaterUnavailable(action)
+            if (unavailable != null) {
+                finishManagement(error = unavailable)
+                return
+            }
+            tx.repeaterExchange = null
+            command.verifyingPath = false
+            command.routing.prepare(step)
+            if (needsRepeaterPathRead(action)) writeManagement(ContactByKeyQuery(action.key))
+            else sendRepeaterCommand(tx, action, command)
+        }
+
+        private fun sendRepeaterCommand(
+            tx: ManagementTransaction, action: CompanionAction.Repeater, command: RepeaterCommand,
+        ) {
+            if (!validRepeater(action.key)) {
+                finishManagement(error = "Der Repeater-Kontakt hat sich geändert.")
+                return
+            }
+            tx.repeaterExchange = RepeaterAdminExchange(action.key, command.request)
+            if (command.request == RepeaterAdminRequest.Login) {
+                mutableRepeaterAdmin.value = mutableRepeaterAdmin.value - action.key
+            }
+            val bytes = if (command.routing.attempt > 0 && command.request is RepeaterAdminRequest.Neighbours) {
+                command.request.query.command(action.key)
+            } else command.bytes
+            writeManagement(CompanionRead(bytes, PrivateSend.SENT))
+        }
+
+        private fun repeaterPathProgress(
+            tx: ManagementTransaction, action: CompanionAction.Repeater, command: RepeaterCommand,
+            reply: CompanionRead, frame: ByteArray,
+        ) {
+            if (!validRepeater(action.key)) {
+                finishManagement(error = "Der Repeater-Kontakt hat sich geändert.")
+                return
+            }
+            if (reply !is ContactByKeyQuery) {
+                if (!frame.contentEquals(byteArrayOf(CompanionProtocol.OK.toByte()))) {
+                    finishManagement(error = "Änderung des Repeater-Pfads unbestätigt.", uncertain = true)
+                    return
+                }
+                command.verifyingPath = true
+                writeManagement(ContactByKeyQuery(action.key))
+                return
+            }
+
+            val contact = CompanionContact.decode(frame)
+            if (contact?.publicKey != action.key || contact.type != CompanionContact.TYPE_REPEATER) {
+                finishManagement(error = "Repeater-Kontakt konnte nicht gelesen werden.")
+                return
+            }
+            val signature = PrivateSend.pathSignature(contact)
+            val flood = contact.outPathLength == PrivateSend.UNKNOWN_PATH
+            if (!flood && signature == null) {
+                finishManagement(error = "Ungültiger Repeater-Pfad am Companion.")
+                return
+            }
+
+            val key = privateRouteKey(action.key)
+            val installed = installedPrivateRoutes.getStringSet(key, null).orEmpty()
+            val currentIsManual = signature != null && signature in installed
+            val routing = command.routing
+            when (routing.pathStep(signature, currentIsManual, command.verifyingPath)) {
+                RepeaterPathStep.UNCONFIRMED ->
+                    finishManagement(error = "Der Companion hat den gewünschten Repeater-Pfad nicht bestätigt.")
+                RepeaterPathStep.INSTALL -> {
+                    val route = checkNotNull(routing.route)
+                    // Keep both possible app-installed paths recoverable if the connection drops during the write.
+                    val pending = setOfNotNull(signature.takeIf { currentIsManual }, route.signature)
+                    if (recordPrivateRoute(key, pending)) {
+                        writeManagement(CompanionRead(PrivateSend.setPath(frame, route), CompanionProtocol.OK))
+                    } else finishManagement(error = "Der Repeater-Pfad konnte nicht vorgemerkt werden.")
+                }
+                RepeaterPathStep.RESET ->
+                    writeManagement(CompanionRead(PrivateSend.resetPath(action.key), CompanionProtocol.OK))
+                RepeaterPathStep.CHANGED ->
+                    finishManagement(error = "Der Repeater-Pfad hat sich während der Anfrage geändert.")
+                RepeaterPathStep.SEND -> {
+                    if (routing.route == null && installed.isNotEmpty() && !recordPrivateRoute(key)) {
+                        finishManagement(error = "Die Kennzeichnung des Repeater-Pfads konnte nicht gelöscht werden.")
+                    } else {
+                        routing.confirmedPath(flood)
+                        sendRepeaterCommand(tx, action, command)
+                    }
+                }
+            }
+        }
+
         private fun repeaterAdminProgress() {
-            val exchange = management?.repeaterExchange ?: return
+            val tx = management ?: return
+            val exchange = tx.repeaterExchange ?: return
             val reply = exchange.result ?: return
+            val mismatch = tx.repeaterCommand?.routeMismatch(exchange.sentViaFlood)
+            if (mismatch != null) {
+                finishManagement(error = mismatch)
+                return
+            }
             if (!validRepeater(exchange.key)) {
                 finishManagement(error = "Der Repeater-Kontakt hat sich geändert.")
                 return
@@ -1829,6 +1981,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 }
                 is RepeaterAdminReply.Status -> previous?.copy(status = reply.status, receivedAtMs = reply.receivedAtMs)
                 is RepeaterAdminReply.Neighbours -> previous?.copy(neighbours = reply.page)
+                is RepeaterAdminReply.Cli -> return
             }
             if (updated == null) {
                 finishManagement(error = "Repeater-Anmeldung ist nicht mehr verfügbar.")
@@ -1836,6 +1989,64 @@ internal class CompanionConnection(private val context: Context, private val his
             }
             mutableRepeaterAdmin.value = mutableRepeaterAdmin.value + (exchange.key to updated)
             finishManagement()
+        }
+
+        private fun awaitRepeaterCli(tx: ManagementTransaction, receipt: PrivateSendReceipt) {
+            management = null
+            pendingRepeaterCli = tx
+            repeaterCliTimeout = Runnable {
+                val mismatch = tx.repeaterCommand?.routeMismatch(receipt.flood)
+                finishRepeaterCli(Result.failure(IllegalStateException(
+                    mismatch ?: "Keine CLI-Antwort vom Repeater. Der Befehl kann ausgeführt worden sein.",
+                )))
+            }.also { handler.postDelayed(it, receipt.waitMs) }
+            publishCommandState()
+            repeaterCliProgress()
+            messagesWaiting = true
+            handler.post(resumeMessageSync)
+        }
+
+        private fun repeaterCliProgress() {
+            val tx = pendingRepeaterCli ?: return
+            val exchange = checkNotNull(tx.repeaterExchange)
+            val reply = exchange.result as? RepeaterAdminReply.Cli ?: return
+            val mismatch = tx.repeaterCommand?.routeMismatch(exchange.sentViaFlood)
+            val error = when {
+                !validRepeater(exchange.key) || mutableRepeaterAdmin.value[exchange.key]?.access != RepeaterAccess.ADMIN ->
+                    "Der Repeater-Kontakt oder seine Anmeldung hat sich geändert."
+                else -> mismatch
+            }
+            finishRepeaterCli(if (error == null) reply.output else Result.failure(IllegalStateException(error)))
+        }
+
+        private fun finishRepeaterCli(result: Result<String?>) {
+            val tx = pendingRepeaterCli ?: return
+            pendingRepeaterCli = null
+            repeaterCliTimeout?.let(handler::removeCallbacks)
+            repeaterCliTimeout = null
+            tx.completed(result)
+            if (current === this) publishCommandState()
+        }
+
+        private fun repeaterReplyTimeout(
+            tx: ManagementTransaction, action: CompanionAction.Repeater, command: RepeaterCommand, receipt: PrivateSendReceipt,
+        ) {
+            if (management !== tx) return
+            val mismatch = command.routeMismatch(receipt.flood)
+            val next = command.routing.next()
+            when {
+                mismatch != null -> finishManagement(error = mismatch)
+                next != PrivateSendStep.DONE -> prepareRepeaterAttempt(tx, action, command, next)
+                else -> {
+                    val error = when (action) {
+                        is CompanionAction.Repeater.Login -> "Keine Anmeldebestätigung vom Repeater."
+                        is CompanionAction.Repeater.ReadStatus -> "Keine Statusantwort vom Repeater."
+                        is CompanionAction.Repeater.ReadNeighbours -> "Keine Nachbarliste vom Repeater empfangen."
+                        is CompanionAction.Repeater.RunCli -> error("CLI uses the message queue")
+                    }
+                    finishManagement(error = "$error Du kannst es erneut versuchen.")
+                }
+            }
         }
 
         private fun prepareChannelChange(
@@ -1932,20 +2143,24 @@ internal class CompanionConnection(private val context: Context, private val his
             when (val action = tx.action) {
                 CompanionAction.Reboot -> Unit // Explicit rejections are handled above.
                 is CompanionAction.Repeater -> {
-                    val exchange = checkNotNull(tx.repeaterExchange)
+                    val command = checkNotNull(tx.repeaterCommand)
+                    val exchange = tx.repeaterExchange
+                    if (exchange == null) {
+                        repeaterPathProgress(tx, action, command, reply, frame)
+                        return
+                    }
                     val receipt = exchange.accept(frame)
                     if (receipt == null) {
                         finishManagement(error = "Ungültige Companion-Antwort auf den Repeater-Befehl.", uncertain = true)
                         return
                     }
-                    timeout = Runnable {
-                        val error = when (action) {
-                            is CompanionAction.Repeater.Login -> "Keine Anmeldebestätigung vom Repeater."
-                            is CompanionAction.Repeater.ReadStatus -> "Keine Statusantwort vom Repeater."
-                            is CompanionAction.Repeater.ReadNeighbours -> "Keine Nachbarliste vom Repeater empfangen."
-                        }
-                        finishManagement(error = "$error Du kannst es erneut versuchen.")
-                    }.also { handler.postDelayed(it, receipt.waitMs) }
+                    if (action is CompanionAction.Repeater.RunCli) {
+                        awaitRepeaterCli(tx, receipt)
+                        return
+                    }
+                    command.routing.accepted(receipt)
+                    timeout = Runnable { repeaterReplyTimeout(tx, action, command, receipt) }
+                        .also { handler.postDelayed(it, receipt.waitMs) }
                     repeaterAdminProgress()
                 }
                 is CompanionAction.LoginRoom -> {
@@ -3035,7 +3250,7 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun discoverUnavailable(): String? = when {
             commandChannelUncertain -> "Companion-Befehlsstatus unklar. Für DISCOVER erneut verbinden."
-            management != null || setupActive -> "Ein Companion-Befehl läuft …"
+            management != null || setupActive || pendingRepeaterCli != null -> "Ein Companion-Befehl läuft …"
             group != null -> "Kanalnachricht wird gesendet …"
             privateCommand != null -> "Private Nachricht wird an den Companion übergeben …"
             privatePathQuery != null -> "Warte auf den Kontaktpfad …"
@@ -3187,6 +3402,9 @@ internal class CompanionConnection(private val context: Context, private val his
                 "Verbindung getrennt. Ausführung des Companion-Befehls unbestätigt.",
             )))
             management = null
+            finishRepeaterCli(Result.failure(IllegalStateException(
+                "Verbindung getrennt. Ausführung des Repeater-Befehls unbestätigt.",
+            )))
             if (setupActive) {
                 setupExchange?.result?.completeExceptionally(IllegalStateException("Verbindung beim Setup getrennt. Ausführung unbestätigt."))
                 completeContactTransfer(ContactListResult.Failed("Verbindung bei der Kontaktabfrage getrennt."))

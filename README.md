@@ -141,11 +141,21 @@ In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in
 
 Unter **Nachrichten → Repeater-Administration** neben **Roomserver** den Repeater öffnen. Die Liste zeigt Favoriten zuerst und sortiert beide Gruppen alphabetisch. Repeater lassen sich anhand des Namens oder des öffentlichen Schlüssels suchen. Favoriten werden im Kontakte-Tab gepflegt.
 
-In der Repeater-Ansicht „Anmelden“ wählen und die Anmeldung senden. Bei einem vorhandenen Berechtigungseintrag kann das Passwortfeld leer bleiben. PocketMonitor zeigt die vom Repeater bestätigte Rolle an. „Status abfragen“ lädt die Statuswerte einmalig und zeigt den Empfangszeitpunkt. Für die Statusantwort benötigt BLE eine ATT-MTU von mindestens 82. Die Funktion ist auch über MeshCore-TCP verfügbar.
+In der Repeater-Ansicht „Anmelden“ wählen und die Anmeldung senden. Bei einem vorhandenen Berechtigungseintrag kann das Passwortfeld leer bleiben. PocketMonitor zeigt die vom Repeater bestätigte Rolle an. „Status abfragen“ lädt die Statuswerte und zeigt den Empfangszeitpunkt. Für die Statusantwort benötigt BLE eine ATT-MTU von mindestens 82. Die Funktion ist auch über MeshCore-TCP verfügbar.
 
-Anmeldung und Statusabfrage senden über den Companion. Der Repeater kann ein falsches Passwort ohne Antwort verwerfen. Nach Ablauf des Funk-Antwortfensters kann man den Vorgang manuell wiederholen. Die Firmware liefert bei Login und Status keinen Request-Tag. Trifft eine alte Antwort desselben Ziels erst während des neuen Antwortfensters ein, kann PocketMonitor sie nicht sicher unterscheiden. Bei fehlender Bestätigung durch den Companion ist eine Neuverbindung nötig.
+Unter **Routing** gilt die Auswahl für Anmeldung, Status und Nachbarseiten des gewählten Repeaters. **AUTO** verwendet den Pfad des Companions. **MANUELL** konfiguriert einen Direct-Pfad aus geordneten 1-, 2- oder 3-Byte-Hop-Präfixen. PocketMonitor schreibt und prüft den Kontaktpfad vor dem Funkbefehl. Mehrbyte-Pfade benötigen Companion-Protokollversion 10. Das Lesen und Schreiben des vollständigen Kontaktframes benötigt über BLE eine ATT-MTU von mindestens 151.
 
-Mit „Nachbarn abfragen“ zeigt PocketMonitor die vom Repeater gemeldeten Nachbarn, zuletzt gehörte zuerst. Pro Eintrag erscheinen das Acht-Byte-Schlüsselpräfix, ein gegebenenfalls eindeutig aufgelöster Kontaktname, das Alter beim Abruf und der SNR. „Weiter“ und „Zurück“ laden jeweils eine Seite. Jede Seite ist ein neuer Funkabruf. Wenn sich die Nachbarliste dazwischen ändert, können sich Einträge zwischen den Seiten verschieben. Über BLE ist mindestens ATT-MTU 47 nötig.
+Direct und Flood lassen sich getrennt auf 0–4 zusätzliche Versuche einstellen. Standard sind 0 Retries und ausgeschalteter Flood-Fallback. Der optionale Fallback setzt nach dem letzten Direct-Timeout den Kontaktpfad am Companion zurück. Beginnt AUTO bereits über Flood, gilt sofort das Flood-Budget. Bei aktiven Retries oder Fallback prüft PocketMonitor den Kontaktpfad vor jedem Versuch. Dafür benötigt BLE ebenfalls eine ATT-MTU von mindestens 151. Nach Rückkehr zu AUTO setzt PocketMonitor beim nächsten Abruf einen noch vorhandenen, von der App gesetzten manuellen Pfad zurück.
+
+Retries starten nach Ablauf des Funk-Antwortfensters. Der Repeater kann ein falsches Passwort ohne Antwort verwerfen. Die Firmware liefert bei Login und Status keinen Request-Tag. Eine verspätete Antwort desselben Ziels kann deshalb im nächsten Antwortfenster dem aktuellen Versuch zugeordnet werden. Bei fehlender serieller Bestätigung ist eine Neuverbindung nötig.
+
+Mit „Nachbarn abfragen“ zeigt PocketMonitor die vom Repeater gemeldeten Nachbarn in einer Tabelle, zuletzt gehörte zuerst. Die Spalten zeigen den Nachbarn mit Acht-Byte-Schlüsselpräfix und gegebenenfalls aufgelöstem Kontaktnamen, das Alter beim Abruf und den SNR in dB mit denselben Balken wie im Live-Funk. „Weiter“ und „Zurück“ laden jeweils eine Seite. Jede Seite ist ein neuer Funkabruf. Wenn sich die Nachbarliste dazwischen ändert, können sich Einträge zwischen den Seiten verschieben. Über BLE ist mindestens ATT-MTU 47 nötig.
+
+### Repeater-CLI
+
+Nach bestätigter Anmeldung als **Admin** öffnet „Repeater-CLI“ das Vollbildterminal des gewählten Repeaters. Wie im Companion-Terminal sind Antworten auswählbar und ältere Befehle mit ↑ und ↓ abrufbar und editierbar. Der Verlauf gehört zum jeweiligen Repeater in der aktuellen Companion-Sitzung. „Leeren“ leert die Ausgabe und erhält den Befehlsverlauf.
+
+Jedes Senden führt einen einzelnen Funkversuch über den gewählten AUTO- oder Direct-Pfad aus. Bleibt die Antwort aus, kann der Repeater den Befehl trotzdem ausgeführt haben. Die Ausgabe kommt über die Companion-Nachrichtenwarteschlange. Der Abruf benötigt BLE-MTU 176 oder TCP. Bei langen Antworten kann BLE-MTU 179 erforderlich sein. Klartextbefehle und -antworten der CLI bleiben im flüchtigen Terminalverlauf.
 
 ### Gespeicherte Server-Passwörter
 

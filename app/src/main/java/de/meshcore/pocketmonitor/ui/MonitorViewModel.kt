@@ -61,6 +61,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     private val connection = app.connection
     val serverPasswords = app.serverPasswords
     private var terminal: CliTerminalState? = null
+    private val repeaterTerminals = mutableMapOf<ServerCredentialTarget, CliTerminalState>()
     private val mutableCompanions = MutableStateFlow<List<KnownCompanion>>(emptyList())
     val companions = mutableCompanions.asStateFlow()
     private val mutableSelectedCompanion = MutableStateFlow<String?>(null)
@@ -154,7 +155,9 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         } else null
         val action = when (target.kind) {
             ServerKind.ROOM -> CompanionAction.LoginRoom(target.server, command, authenticated)
-            ServerKind.REPEATER -> CompanionAction.Repeater.Login(target.server, command)
+            ServerKind.REPEATER -> CompanionAction.Repeater.Login(
+                target.server, command, repeaterRoutingOptions(target.companion, target.server),
+            )
         }
         manageCompanion(session, action) { result ->
             if (target.kind == ServerKind.REPEATER && result.isSuccess) authenticated?.invoke()
@@ -202,6 +205,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch {
             connectionStatus.collect { status ->
                 if (terminal?.session != status.management?.session) terminal = null
+                repeaterTerminals.entries.removeAll { it.value.session != status.management?.session }
             }
         }
         viewModelScope.launch {
@@ -385,6 +389,11 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     fun cliTerminal(session: String): CliTerminalState =
         terminal?.takeIf { it.session == session } ?: CliTerminalState(session).also { terminal = it }
 
+    fun repeaterCliTerminal(session: String, target: ServerCredentialTarget): CliTerminalState =
+        repeaterTerminals[target]?.takeIf { it.session == session } ?: CliTerminalState(session).also {
+            repeaterTerminals[target] = it
+        }
+
     fun manageCompanion(session: String, action: CompanionAction, completed: (Result<String?>) -> Unit) {
         connection.manage(session, action) { result ->
             viewModelScope.launch { completed(result) }
@@ -418,9 +427,13 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         preferences.edit { putString(kind.orderKey, order.name) }
     }
 
-    fun privateRetryOptions(companion: String, contact: String): PrivateRetryOptions {
-        val key = privateRetryKey(companion, contact)
-        val defaults = PrivateRetryOptions()
+    fun privateRetryOptions(companion: String, contact: String): PrivateRetryOptions =
+        readRoutingOptions(privateRetryKey(companion, contact), PrivateRetryOptions())
+
+    fun repeaterRoutingOptions(companion: String, contact: String): PrivateRetryOptions =
+        readRoutingOptions("repeater_routing/$companion/$contact", PrivateRetryOptions(pathAttempts = 1, floodAttempts = 1))
+
+    private fun readRoutingOptions(key: String, defaults: PrivateRetryOptions): PrivateRetryOptions {
         val route = PrivateRoute.create(
             preferences.getInt("$key/route_width", 1),
             preferences.getString("$key/route_hops", null)?.split(',').orEmpty(),
@@ -443,8 +456,13 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         )
     }
 
-    fun savePrivateRetryOptions(companion: String, contact: String, options: PrivateRetryOptions) {
-        val key = privateRetryKey(companion, contact)
+    fun savePrivateRetryOptions(companion: String, contact: String, options: PrivateRetryOptions) =
+        saveRoutingOptions(privateRetryKey(companion, contact), options)
+
+    fun saveRepeaterRoutingOptions(companion: String, contact: String, options: PrivateRetryOptions) =
+        saveRoutingOptions("repeater_routing/$companion/$contact", options)
+
+    private fun saveRoutingOptions(key: String, options: PrivateRetryOptions) {
         preferences.edit {
             putInt("$key/path", options.pathAttempts)
             putInt("$key/flood", options.floodAttempts)

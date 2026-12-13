@@ -43,6 +43,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -113,10 +114,37 @@ internal fun CompanionTerminal(
     onDismiss: () -> Unit,
 ) {
     val limit = status.cliTextLimit
+    CliTerminal(
+        title = "Companion-CLI",
+        terminal = terminal,
+        busy = status.busy,
+        unavailable = when {
+            !status.available -> "Companion erneut verbinden."
+            limit == null -> "Benötigt Companion-Protokollversion 14 oder höher."
+            else -> null
+        },
+        showInput = limit != null,
+        isValidInput = { limit != null && CompanionManagement.cliCommand(it, "00|", limit) != null },
+        onRun = onRun,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun CliTerminal(
+    title: String,
+    terminal: CliTerminalState,
+    busy: Boolean,
+    unavailable: String?,
+    showInput: Boolean,
+    isValidInput: (String) -> Boolean,
+    onRun: (String, (Result<String?>) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val command = terminal.input.text
-    fun validInput() = limit != null && CompanionManagement.cliCommand(terminal.input.text, "00|", limit) != null
-    val ready = status.available && !status.busy && !terminal.waiting
-    val submit = { if (ready && validInput()) terminal.run(onRun) }
+    val valid = isValidInput(command)
+    val ready = unavailable == null && !busy && !terminal.waiting
+    val submit = { if (ready && isValidInput(terminal.input.text)) terminal.run(onRun) }
     val listState = rememberLazyListState()
     val newestEntry = terminal.entries.lastOrNull()
     val terminalStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
@@ -140,8 +168,8 @@ internal fun CompanionTerminal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Companion-CLI", color = terminalText, style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f))
+                Text(title, color = terminalText, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 TextButton(onClick = terminal::clearOutput, enabled = newestEntry != null && !terminal.waiting,
                     colors = buttonColors) { Text("Leeren") }
                 TextButton(onClick = onDismiss, colors = buttonColors) { Text("Schließen") }
@@ -179,18 +207,16 @@ internal fun CompanionTerminal(
                 }
             }
             HorizontalDivider(color = terminalDivider)
-            val statusText = when {
-                !status.available -> "Companion erneut verbinden."
-                limit == null -> "Benötigt Companion-Protokollversion 14 oder höher."
-                status.busy && !terminal.waiting -> "Ein Companion-Vorgang läuft …"
-                command.isNotBlank() && !validInput() -> "Ungültiges Kommando oder Längenlimit überschritten."
+            val statusText = unavailable ?: when {
+                busy && !terminal.waiting -> "Ein Companion-Vorgang läuft …"
+                command.isNotBlank() && !valid -> "Ungültiges Kommando oder Längenlimit überschritten."
                 else -> null
             }
             statusText?.let {
                 Text(it, Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp),
                     color = terminalMuted, style = MaterialTheme.typography.bodySmall)
             }
-            if (limit != null) {
+            if (showInput) {
                 Row(
                     Modifier.fillMaxWidth().background(terminalInputBackground).padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +257,7 @@ internal fun CompanionTerminal(
                         modifier = Modifier.semantics { contentDescription = "Neuerer Befehl" }) {
                         Text("↓", color = if (terminal.hasNext) terminalPrompt else terminalMuted.copy(alpha = 0.55f))
                     }
-                    TextButton(onClick = submit, enabled = ready && validInput(), colors = buttonColors) { Text("Senden") }
+                    TextButton(onClick = submit, enabled = ready && valid, colors = buttonColors) { Text("Senden") }
                 }
             }
         }
