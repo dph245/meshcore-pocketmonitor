@@ -9,7 +9,7 @@ Native Android-App in Kotlin und Jetpack Compose. Die App verbindet sich per Blu
 adb install -r app/build/outputs/apk/debug/pocketmonitor-*-debug.apk
 ```
 
-Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.4.1-debug.apk`.
+Die laufende App zeigt Versionsname und Buildnummer oben unter **Verbindung** an. Die APK-Dateinamen enthalten den Versionsnamen, zum Beispiel `pocketmonitor-0.4.2-debug.apk`.
 
 Die kompakte Icon-Leiste enthält **Live-Funk** (Funkwellen), **DISCOVER** (Lupe), **Nachrichten** (Sprechblase) und **Verbindung** (Zahnrad). Langes Drücken zeigt den Namen; Screenreader lesen die Tab-Namen und ungelesenen Hinweise vor. Auch die Untertabs nutzen Icons. Beim ersten Öffnen erscheint **Verbindung** mit Gerätesuche, Verbinden/Trennen, Kontakten, Akku, Noise Floor und **Display aktiv halten**.
 
@@ -118,7 +118,7 @@ Der Roomserver schickt verfügbare Beiträge, die PocketMonitor über die Compan
 **Live-Funk → Repeater** zeigt lokal zugeordnete Repeater-Empfänge der letzten 30 Sekunden.
 [Companion-Routing, Zuordnungsregeln und Funkprüfungen](docs/private-send-live-repeaters.md)
 
-In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in dB. Fehlt der Messwert, bleiben die Balken ausgeblendet.
+In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in dB. In **DISCOVER** hat jeder gefundene Repeater zwei getrennte Anzeigen für RX (Antwort am Companion) und TX (Anfrage am Repeater). Beide zeigen den dB-Wert und die zugehörigen Balken. Fehlt der Messwert, bleiben die Balken ausgeblendet.
 
 | SNR | Anzeige |
 |---|---|

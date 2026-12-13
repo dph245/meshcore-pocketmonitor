@@ -3,6 +3,7 @@ package de.meshcore.pocketmonitor.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -132,8 +133,10 @@ private fun DiscoverRow(run: DiscoverRun, reception: DiscoverReception) {
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text("RX ${reception.rxSnrDb.asSnr()}   TX ${response.requestSnrDb.asSnr()}",
-            style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DiscoverSnr("RX", reception.rxSnrDb)
+            DiscoverSnr("TX", response.requestSnrDb)
+        }
         val info = buildList {
             add("RSSI ${reception.rssiDbm} dBm")
             add("${reception.receivedAtMs.asTime()} · Antwort ${String.format(Locale.GERMAN, "%.2f", reception.latencyMs / 1000.0)} s")
@@ -161,4 +164,10 @@ private val discoverTime = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 private fun Long.asTime(): String = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(discoverTime)
 
-private fun Double.asSnr(): String = String.format(Locale.GERMAN, "%+.2f dB", this)
+@Composable
+private fun DiscoverSnr(direction: String, db: Double) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(String.format(Locale.GERMAN, "%s %+.2f dB", direction, db), style = MaterialTheme.typography.bodyMedium)
+        SnrBars(db)
+    }
+}
