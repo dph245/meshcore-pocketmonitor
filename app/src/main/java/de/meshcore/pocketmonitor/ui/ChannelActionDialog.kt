@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -79,19 +80,20 @@ internal fun ChannelActionDialog(
     val scope = rememberCoroutineScope()
     val archived = (action as? ChannelListAction.Add)?.channel
     val publicChannel = remember(archived) { archived?.let { NewChannel.restore(it.name, it.identity) } }
+    val busyMessage = "Der Companion verarbeitet gerade einen Befehl."
     val unavailable = when (action) {
         is ChannelListAction.Add -> when {
             !NewChannel.validStoredName(action.channel.name) -> "Der archivierte Kanalname passt nicht in einen Companion-Slot."
             status == null -> "Kanalliste des Companion derzeit nicht verfügbar."
-            status.busy -> "Der Companion verarbeitet gerade einen Befehl."
             status.channels.any { it.identity == action.channel.identity } -> "Der Kanal ist bereits auf dem Companion eingerichtet."
             !status.hasFreeSlot -> "Auf dem Companion ist kein Kanal-Slot frei."
+            status.busy -> busyMessage
             else -> null
         }
         is ChannelListAction.Remove -> when {
             status == null -> "Kanalliste des Companion derzeit nicht verfügbar."
-            status.busy -> "Der Companion verarbeitet gerade einen Befehl."
             action.channel !in status.channels -> "Die Kanalkonfiguration wurde geändert."
+            status.busy -> busyMessage
             else -> null
         }
         is ChannelListAction.Delete -> {
@@ -136,8 +138,12 @@ internal fun ChannelActionDialog(
                     is ChannelListAction.Delete ->
                         Text("„${action.channel.name}“ und alle gespeicherten Nachrichten dieses Kanals aus dem Archiv löschen?")
                 }
-                if (saving) Text("Kanaländerung läuft …")
-                else (error ?: unavailable)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val savingMessage = "Kanaländerung läuft …"
+                StableStatus(
+                    if (saving) savingMessage else error ?: unavailable,
+                    listOf(savingMessage, busyMessage),
+                    color = if (saving) LocalContentColor.current else MaterialTheme.colorScheme.error,
+                )
             }
         },
         confirmButton = {

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.meshcore.pocketmonitor.ble.DiscoverWait
 import de.meshcore.pocketmonitor.protocol.DiscoverHistory
 import de.meshcore.pocketmonitor.protocol.DiscoverPhase
 import de.meshcore.pocketmonitor.protocol.DiscoverReception
@@ -35,6 +36,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private const val cooldownMessage = "Sendesperre aktiv."
+private val discoverMessages = DiscoverWait.entries.map { "${it.message} $cooldownMessage" }
 
 @Composable
 internal fun DiscoverView(
@@ -64,8 +68,12 @@ internal fun DiscoverView(
             }
         }
         Text("RX: Antwort am Companion · TX: Anfrage am Repeater", style = MaterialTheme.typography.bodySmall)
-        unavailable?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (history.coolingDown && !history.busy) Text("Sendesperre aktiv.", style = MaterialTheme.typography.bodySmall)
+        val status = when {
+            !history.coolingDown || history.busy -> unavailable
+            unavailable == null -> cooldownMessage
+            else -> "$unavailable $cooldownMessage"
+        }
+        StableStatus(status, discoverMessages, style = MaterialTheme.typography.bodySmall)
         if (selected == null) {
             Text("Noch kein Suchlauf.")
         } else {

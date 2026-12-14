@@ -103,7 +103,7 @@ private fun RadioChoices(
     Column {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         if (supported) {
-            if (enabled && current == null) Text("Aktueller Wert unbekannt.", style = MaterialTheme.typography.bodySmall)
+            if (current == null) Text("Aktueller Wert unbekannt.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 choices.forEach { choice ->
                     FilterChip(

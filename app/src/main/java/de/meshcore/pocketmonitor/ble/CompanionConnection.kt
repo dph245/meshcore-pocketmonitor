@@ -132,6 +132,25 @@ internal data class ConnectionStatus(
     val companionName: String? = null,
 )
 
+internal enum class TraceWait(val message: String) {
+    Uncertain("Companion-Befehlsstatus unklar. Erneut verbinden."),
+    Mtu("BLE-MTU für TRACE zu klein."),
+    Window("Das TRACE-Funkzeitfenster läuft noch."),
+    Busy("Bitte den laufenden Companion-Vorgang abwarten."),
+}
+
+internal enum class DiscoverWait(val message: String) {
+    Command("Ein Companion-Befehl läuft …"),
+    Group("Kanalnachricht wird gesendet …"),
+    Private("Private Nachricht wird an den Companion übergeben …"),
+    Path("Warte auf den Kontaktpfad …"),
+    Trace("Warte auf die TRACE-Sendebestätigung …"),
+    Contacts("Warte auf die Kontaktliste …"),
+    Channels("Warte auf Kanal- und Scope-Daten …"),
+    Telemetry("Warte auf Akku- und Funkwerte …"),
+    Messages("Nachrichten werden abgeglichen …"),
+}
+
 internal data class TraceSender(val session: String, val mtu: Int, val unavailable: String?)
 
 internal data class ChannelManagementStatus(
@@ -3008,10 +3027,10 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private fun traceSender() = TraceSender(discoverSession, mtu, when {
-            commandChannelUncertain -> "Companion-Befehlsstatus unklar. Erneut verbinden."
-            mtu < 18 -> "BLE-MTU für TRACE zu klein."
-            SystemClock.elapsedRealtime() < traceHoldUntil -> "Das TRACE-Funkzeitfenster läuft noch."
-            commandBusy() || privateTx != null -> "Bitte den laufenden Companion-Vorgang abwarten."
+            commandChannelUncertain -> TraceWait.Uncertain.message
+            mtu < 18 -> TraceWait.Mtu.message
+            SystemClock.elapsedRealtime() < traceHoldUntil -> TraceWait.Window.message
+            commandBusy() || privateTx != null -> TraceWait.Busy.message
             else -> null
         })
 
@@ -3305,21 +3324,21 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun discoverUnavailable(): String? = when {
             commandChannelUncertain -> "Companion-Befehlsstatus unklar. Für DISCOVER erneut verbinden."
-            management != null || setupActive || pendingRepeaterCli != null -> "Ein Companion-Befehl läuft …"
-            group != null -> "Kanalnachricht wird gesendet …"
-            privateCommand != null -> "Private Nachricht wird an den Companion übergeben …"
-            privatePathQuery != null -> "Warte auf den Kontaktpfad …"
-            traceCommand != null -> "Warte auf die TRACE-Sendebestätigung …"
+            management != null || setupActive || pendingRepeaterCli != null -> DiscoverWait.Command.message
+            group != null -> DiscoverWait.Group.message
+            privateCommand != null -> DiscoverWait.Private.message
+            privatePathQuery != null -> DiscoverWait.Path.message
+            traceCommand != null -> DiscoverWait.Trace.message
             discoverDisabled != null -> discoverDisabled
             firmwareVersion == null -> "Companion-Protokollversion für DISCOVER fehlt."
             (firmwareVersion ?: 0) < CompanionProtocol.DISCOVER_MIN_VERSION ->
                 "DISCOVER benötigt Companion-Protokollversion 8 oder höher (aktuell $firmwareVersion)."
             mtu < CompanionProtocol.DISCOVER_MIN_MTU ->
                 "DISCOVER benötigt BLE-MTU ≥ ${CompanionProtocol.DISCOVER_MIN_MTU} (aktuell $mtu)."
-            contactTransfer != null -> "Warte auf die Kontaktliste …"
-            channelQuery != null -> "Warte auf Kanal- und Scope-Daten …"
-            telemetryQuery != null -> "Warte auf Akku- und Funkwerte …"
-            messageSync != null -> "Nachrichten werden abgeglichen …"
+            contactTransfer != null -> DiscoverWait.Contacts.message
+            channelQuery != null -> DiscoverWait.Channels.message
+            telemetryQuery != null -> DiscoverWait.Telemetry.message
+            messageSync != null -> DiscoverWait.Messages.message
             else -> null
         }
 

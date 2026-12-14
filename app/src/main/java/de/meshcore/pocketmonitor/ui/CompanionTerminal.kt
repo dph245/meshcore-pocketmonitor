@@ -207,15 +207,18 @@ internal fun CliTerminal(
                 }
             }
             HorizontalDivider(color = terminalDivider)
+            val busyMessage = "Ein Companion-Vorgang läuft …"
+            val invalidMessage = "Ungültiges Kommando oder Längenlimit überschritten."
             val statusText = unavailable ?: when {
-                busy && !terminal.waiting -> "Ein Companion-Vorgang läuft …"
-                command.isNotBlank() && !valid -> "Ungültiges Kommando oder Längenlimit überschritten."
+                busy && !terminal.waiting -> busyMessage
+                command.isNotBlank() && !valid -> invalidMessage
                 else -> null
             }
-            statusText?.let {
-                Text(it, Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp),
-                    color = terminalMuted, style = MaterialTheme.typography.bodySmall)
-            }
+            StableStatus(
+                statusText, listOf(busyMessage, invalidMessage),
+                modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp),
+                color = terminalMuted, style = MaterialTheme.typography.bodySmall,
+            )
             if (showInput) {
                 Row(
                     Modifier.fillMaxWidth().background(terminalInputBackground).padding(start = 16.dp, end = 4.dp),

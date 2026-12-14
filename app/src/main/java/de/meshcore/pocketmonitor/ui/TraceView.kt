@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import de.meshcore.pocketmonitor.ble.TraceWait
 import de.meshcore.pocketmonitor.ble.ContactBook
 import de.meshcore.pocketmonitor.ble.TraceSender
 import de.meshcore.pocketmonitor.protocol.CompanionContact
@@ -61,6 +62,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val traceMessages = TraceWait.entries.map { it.message }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -328,7 +331,7 @@ internal fun TraceView(
                 Text("Pfad · $hopCount Hops", style = MaterialTheme.typography.titleSmall)
                 Text(path.hashes.joinToString(" → ") { label(it) }, style = MaterialTheme.typography.bodySmall)
             }
-            unavailable?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            StableStatus(unavailable, traceMessages, style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     if (sender != null && path != null) {
