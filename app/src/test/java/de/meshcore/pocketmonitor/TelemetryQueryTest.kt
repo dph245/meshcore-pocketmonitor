@@ -2,6 +2,8 @@ package de.meshcore.pocketmonitor
 
 import de.meshcore.pocketmonitor.protocol.TelemetryMetric
 import de.meshcore.pocketmonitor.protocol.TelemetryQuery
+import de.meshcore.pocketmonitor.protocol.TraceRadio
+import de.meshcore.pocketmonitor.ui.formatTemperatures
 import de.meshcore.pocketmonitor.ui.formatUptime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -68,5 +70,66 @@ class TelemetryQueryTest {
         query.receive(error)
         assertArrayEquals(error, query.result)
         assertNull(query.value(error))
+    }
+
+    private val key = "aabbccddeeff" + "00".repeat(26)
+    private val header = "8b00aabbccddeeff"
+
+    @Test
+    fun selfTelemetryRequiresLocalPrefixAndWriteCompletion() {
+        val query = TelemetryQuery(TelemetryMetric.TEMPERATURES, key)
+        assertArrayEquals("27000000".hexToByteArray(), query.command)
+        query.receive("8b00aabbccddee0101670001".hexToByteArray())
+        query.receive("8b01aabbccddeeff01670002".hexToByteArray())
+        query.receive((header + "01740180016700ea").hexToByteArray())
+        assertNull(query.result)
+        assertEquals(emptyList<Int>(), query.temperaturesDeciC())
+        query.acknowledgeWrite()
+        assertEquals(listOf(234), query.temperaturesDeciC())
+        assertEquals("Temperatur 23,4 °C", formatTemperatures(query.temperaturesDeciC()))
+    }
+
+    private fun readings(payload: String): List<Int> {
+        val query = TelemetryQuery(TelemetryMetric.TEMPERATURES, key)
+        query.acknowledgeWrite()
+        query.receive((header + payload).hexToByteArray())
+        return query.temperaturesDeciC()
+    }
+
+    @Test
+    fun retainsRepeatedChannelAcrossGpsAndLight() {
+        val values = readings("0167012c" + "0188" + "016700ff0000000000" + "01650042" + "0167ffe7")
+        assertEquals(listOf(300, -25), values)
+        assertEquals("Temperatur 1 30,0 °C · Temperatur 2 -2,5 °C", formatTemperatures(values))
+        assertEquals(listOf(0, 0), readings("0167000002670000"))
+    }
+
+    @Test
+    fun noFabricatedTemperatureForMissingOrMalformedFields() {
+        for (data in listOf("", "01740180", "0167ff", "01ff0167012c", "018801670100")) {
+            assertNull(formatTemperatures(readings(data)))
+        }
+        assertEquals(listOf(10), readings("0167000a0267"))
+        val query = TelemetryQuery(TelemetryMetric.TEMPERATURES, key)
+        query.acknowledgeWrite()
+        query.receive(byteArrayOf(0x0f))
+        assertArrayEquals(byteArrayOf(0x0f), query.result)
+        assertNull(formatTemperatures(query.temperaturesDeciC()))
+    }
+
+    @Test
+    fun distinguishesFirmwareLabelFromProtocolAndGuardsLegacyCommands() {
+        val info = ByteArray(82).apply {
+            this[0] = 13
+            this[1] = 14
+            "v1.18.0".encodeToByteArray().copyInto(this, 60)
+        }
+        assertEquals("v1.18.0", TraceRadio.fromDeviceInfo(info).firmware)
+        assertNull(TraceRadio.fromDeviceInfo(info.copyOf(64)).firmware)
+        val metric = TelemetryMetric.TEMPERATURES
+        assertEquals(false, metric.supported(5, "v1.6.0"))
+        assertEquals(false, metric.supported(5, null))
+        assertEquals(true, metric.supported(5, "v1.7.0"))
+        assertEquals(true, metric.supported(14, null))
     }
 }

@@ -128,6 +128,7 @@ internal open class CompanionRead(
     val command: ByteArray,
     private val responseCode: Int?,
     private val responseSubtype: Int? = null,
+    private val matchesReply: (ByteArray) -> Boolean = { true },
 ) {
     private var writeComplete = false
     private var reply: ByteArray? = null
@@ -143,7 +144,8 @@ internal open class CompanionRead(
         val code = frame.firstOrNull()?.toInt()?.and(0xff)
         if (code == CompanionProtocol.ERROR || code == CompanionProtocol.DISABLED ||
             (responseCode != null && code == responseCode &&
-                (responseSubtype == null || frame.getOrNull(1)?.toInt()?.and(0xff) == responseSubtype))
+                (responseSubtype == null || frame.getOrNull(1)?.toInt()?.and(0xff) == responseSubtype) &&
+                matchesReply(frame))
         ) {
             reply = frame
         }

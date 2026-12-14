@@ -126,6 +126,8 @@ internal data class ConnectionStatus(
     val batteryMv: Int? = null,
     val noiseFloorDbm: Int? = null,
     val uptimeSeconds: Long? = null,
+    val firmwareLabel: String? = null,
+    val temperaturesDeciC: List<Int> = emptyList(),
     val discoverUnavailable: String? = "Zuerst einen Companion verbinden.",
     val traceSender: TraceSender? = null,
     val tcp: Boolean = false,
@@ -1091,6 +1093,7 @@ internal class CompanionConnection(private val context: Context, private val his
                         ),
                         discoverUnavailable = discoverUnavailable(),
                         traceSender = traceSender(),
+                        firmwareLabel = traceRadio.firmware,
                         companionName = selfName?.decodeToString(),
                     )
                     refreshContacts()
@@ -1410,7 +1413,7 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun nextTelemetryQuery(after: TelemetryMetric? = null) {
             val metrics = TelemetryMetric.entries.filter {
-                it !in unavailableMetrics && (firmwareVersion ?: 0) >= it.minimumVersion
+                it !in unavailableMetrics && it.supported(firmwareVersion ?: 0, traceRadio.firmware)
             }
             val metric = metrics.firstOrNull { after == null || it.ordinal > after.ordinal }
             if (metric == null) {
@@ -1422,14 +1425,14 @@ internal class CompanionConnection(private val context: Context, private val his
                 return
             }
 
-            val query = TelemetryQuery(metric)
+            val query = TelemetryQuery(metric, journalName)
             telemetryQuery = query
             publishCommandState()
             if (write(query.command)) {
                 timeout = Runnable { failTelemetry(query) }.also { handler.postDelayed(it, 5_000) }
             } else {
                 // The write never started. Retry at the next regular poll.
-                publishTelemetry(query.metric, null)
+                publishTelemetry(query, null)
                 nextTelemetryQuery(query.metric)
             }
         }
@@ -1443,13 +1446,15 @@ internal class CompanionConnection(private val context: Context, private val his
             ) {
                 unavailableMetrics += query.metric
             }
-            publishTelemetry(query.metric, query.value(frame))
+            publishTelemetry(query, frame)
             nextTelemetryQuery(query.metric)
         }
 
-        private fun publishTelemetry(metric: TelemetryMetric, value: Long?) {
+        private fun publishTelemetry(query: TelemetryQuery, frame: ByteArray?) {
+            val value = frame?.let(query::value)
             val state = mutableStatus.value
-            mutableStatus.value = when (metric) {
+            mutableStatus.value = when (query.metric) {
+                TelemetryMetric.TEMPERATURES -> state.copy(temperaturesDeciC = query.temperaturesDeciC())
                 TelemetryMetric.BATTERY -> state.copy(batteryMv = value?.toInt())
                 TelemetryMetric.NOISE_FLOOR -> state.copy(noiseFloorDbm = value?.toInt())
                 TelemetryMetric.UPTIME -> state.copy(uptimeSeconds = value)
@@ -1464,7 +1469,7 @@ internal class CompanionConnection(private val context: Context, private val his
             clearTimeout()
             telemetryQuery = null
             commandChannelUncertain = true
-            publishTelemetry(query.metric, null)
+            publishTelemetry(query, null)
             publishCommandState(mutableStatus.value.contacts.copy(
                 canRefresh = false, error = "Companion-Befehlsstatus unklar. Erneut verbinden.",
             ))

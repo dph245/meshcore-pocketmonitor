@@ -238,9 +238,13 @@ internal fun MonitorScreen(
                             scan.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                         if (contacts.journalName != null) {
+                            Text("Firmware ${connection.firmwareLabel ?: "—"}", style = MaterialTheme.typography.bodySmall)
                             val voltage = connection.batteryMv?.let { String.format(Locale.GERMANY, "%.3f V", it / 1000.0) } ?: "—"
                             val noiseFloor = connection.noiseFloorDbm?.let { "$it dBm" } ?: "—"
                             Text("Akku $voltage · Noise Floor $noiseFloor", style = MaterialTheme.typography.bodySmall)
+                            formatTemperatures(connection.temperaturesDeciC)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall)
+                            }
                             val uptime = connection.uptimeSeconds?.let(::formatUptime) ?: "—"
                             Text("Uptime $uptime", style = MaterialTheme.typography.bodySmall)
                         }
@@ -459,6 +463,14 @@ private fun DeviceMenu(scan: ScanState, enabled: Boolean, model: MonitorViewMode
             )
         }
     }
+}
+
+internal fun formatTemperatures(values: List<Int>): String? {
+    if (values.isEmpty()) return null
+    return values.mapIndexed { index, value ->
+        val label = if (values.size == 1) "Temperatur" else "Temperatur ${index + 1}"
+        "$label " + String.format(Locale.GERMANY, "%.1f °C", value / 10.0)
+    }.joinToString(" · ")
 }
 
 internal fun formatUptime(seconds: Long): String {
