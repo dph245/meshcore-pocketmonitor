@@ -8,6 +8,7 @@ import de.meshcore.pocketmonitor.protocol.TraceRoute
 import de.meshcore.pocketmonitor.protocol.TraceSchedule
 import de.meshcore.pocketmonitor.protocol.TraceSnrStats
 import de.meshcore.pocketmonitor.protocol.TraceSummary
+import de.meshcore.pocketmonitor.ui.answerRateText
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
@@ -86,6 +87,18 @@ class TraceSeriesTest {
         ), summary.snr)
         assertEquals(List(4) { null }, TraceSummary(emptyList(), 3).snr)
         assertNull(TraceSummary(emptyList(), 3).rate)
+    }
+
+    @Test fun responseRateNamesStoredAttemptsIncludingCancellationBeforeWrite() {
+        val summary = TraceSummary(listOf(
+            result(1, TracePhase.ANSWERED, listOf(1.0, 2.0)),
+            result(2, TracePhase.CANCELLED, emptyList()),
+        ), 1)
+        assertEquals(1, summary.accepted)
+        assertEquals("Noch keine Versuche gespeichert", TraceSummary(emptyList(), 1).answerRateText())
+        val cancelled = TraceSummary(listOf(result(1, TracePhase.CANCELLED, emptyList())), 1)
+        assertEquals("Beantwortete Versuche · 0 von 1 gespeichertem Versuch (0,0 %)", cancelled.answerRateText())
+        assertEquals("Beantwortete Versuche · 1 von 2 gespeicherten Versuchen (50,0 %)", summary.answerRateText())
     }
 
     private fun result(index: Int, phase: TracePhase, snr: List<Double>) =

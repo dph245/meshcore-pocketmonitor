@@ -5,6 +5,17 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import java.io.File
 
+internal inline fun restoreScopeFlags(
+    localDirty: () -> List<String>,
+    replaceRows: () -> Unit,
+    markDirty: (String) -> Unit,
+) {
+    // An app backup cannot establish the state of a running companion.
+    val pending = localDirty()
+    replaceRows()
+    pending.forEach(markDirty)
+}
+
 internal object HistoryBackup {
     // Parent tables precede their dependants. sqlite_sequence is copied after the user tables.
     private val tables = listOf(
@@ -16,12 +27,12 @@ internal object HistoryBackup {
 
     fun snapshot(source: SQLiteDatabase, destination: SQLiteDatabase) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            source.inTransaction { replace(destination, source) {} }
+            source.inTransaction { destination.inTransaction { copyRows(destination, source) } }
             return
         }
         source.beginTransactionReadOnly()
         try {
-            replace(destination, source) {}
+            destination.inTransaction { copyRows(destination, source) }
             source.setTransactionSuccessful()
         } finally {
             source.endTransaction()
@@ -46,16 +57,35 @@ internal object HistoryBackup {
 
     fun replace(destination: SQLiteDatabase, source: SQLiteDatabase, afterCopy: () -> Unit) {
         destination.inTransaction {
-            for (table in allTables.asReversed()) destination.delete(table, null, null)
-            for (table in tablesFor(source)) {
-                copyTable(source, destination, table)
-                // rx_insert computes this count when the receptions are copied below.
-                if (table == "companion") destination.execSQL("UPDATE companion SET rx_count = 0")
-            }
-            destination.delete("sqlite_sequence", null, null)
-            copyTable(source, destination, "sqlite_sequence")
+            restoreScopeFlags(
+                localDirty = {
+                    destination.rawQuery("SELECT id FROM companion WHERE group_scope_dirty <> 0", null).use { rows ->
+                        buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+                    }
+                },
+                replaceRows = { copyRows(destination, source) },
+                markDirty = { id ->
+                    // Keep only the key for devices missing from the snapshot. Registration
+                    // replaces the hidden last_seen = -1 marker with the real name and time.
+                    destination.execSQL(
+                        "INSERT OR IGNORE INTO companion(id, name, last_seen) VALUES (?, '', -1)", arrayOf(id),
+                    )
+                    destination.execSQL("UPDATE companion SET group_scope_dirty = 1 WHERE id = ?", arrayOf(id))
+                },
+            )
             afterCopy()
         }
+    }
+
+    private fun copyRows(destination: SQLiteDatabase, source: SQLiteDatabase) {
+        for (table in allTables.asReversed()) destination.delete(table, null, null)
+        for (table in tablesFor(source)) {
+            copyTable(source, destination, table)
+            // rx_insert computes this count when the receptions are copied below.
+            if (table == "companion") destination.execSQL("UPDATE companion SET rx_count = 0")
+        }
+        destination.delete("sqlite_sequence", null, null)
+        copyTable(source, destination, "sqlite_sequence")
     }
 
     private fun tablesFor(source: SQLiteDatabase) = if (source.version == 10) tables else allTables

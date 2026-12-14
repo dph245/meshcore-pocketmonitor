@@ -24,16 +24,16 @@ class CompanionProtocolTest {
     fun unsolicitedNotificationsDoNotAdvanceHandshake() {
         val pending = PendingReply(Command.APP_START)
         assertFalse(pending.acknowledgeWrite())
-        assertFalse(pending.receive(CompanionProtocol.RF_LOG))
-        assertFalse(pending.receive(0x0d))
-        assertFalse(pending.receive(null))
-        assertTrue(pending.receive(0x05))
+        assertFalse(pending.receive(byteArrayOf(CompanionProtocol.RF_LOG.toByte())))
+        assertFalse(pending.receive(byteArrayOf(0x0d)))
+        assertFalse(pending.receive(byteArrayOf()))
+        assertTrue(pending.receive(byteArrayOf(0x05)))
     }
 
     @Test
     fun earlyCompanionReplyStillWaitsForWriteCompletion() {
         val pending = PendingReply(Command.DEVICE_QUERY)
-        assertFalse(pending.receive(0x0d))
+        assertFalse(pending.receive(byteArrayOf(0x0d, 3, 5, 8) + ByteArray(76)))
         assertTrue(pending.acknowledgeWrite())
     }
 

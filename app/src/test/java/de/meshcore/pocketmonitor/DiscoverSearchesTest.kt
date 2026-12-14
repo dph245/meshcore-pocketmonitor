@@ -182,6 +182,50 @@ class DiscoverSearchesTest {
         assertEquals(listOf(7L, 4L, 3L, 2L), live.radioRows.map { it.row.original.sequence })
     }
 
+    @Test fun boundsRunsAcrossReconnectsAndRoutesLateFramesAfterEviction() {
+        repeat(1_000) { i ->
+            val time = 10_000L * i
+            start(elapsed = time)
+            searches.accept(time)
+            searches.complete()
+            if (i % 50 == 0) searches.disconnect("radio", "Getrennt")
+        }
+        assertEquals(20, runs.size)
+        assertEquals(981u, runs.first().tag)
+        searches.receive("radio", response(980u), 10_000_000)
+        assertTrue(runs.all { it.receptions.isEmpty() })
+        searches.receive("radio", response(981u), 10_000_001)
+        assertTrue(runs.first().receptions.single().late)
+        assertTrue(latest.receptions.isEmpty())
+    }
+
+    @Test fun boundsDuplicateRowsWithoutReplacingEarlyMeasurements() {
+        val run = start()
+        searches.accept(1_000)
+        repeat(300) { i ->
+            searches.receive("radio", response(run.tag, timeMs = 2_000L + i), 1_100L + i)
+        }
+        assertEquals(256, latest.receptions.size)
+        assertEquals(44L, latest.omitted)
+        assertEquals(2_000L, latest.receptions.first().receivedAtMs)
+        assertEquals(2_255L, latest.receptions.last().receivedAtMs)
+        assertTrue(latest.receptions.last().duplicate)
+    }
+
+    @Test fun discardsUnconfirmedOverflowAndPreservesConfirmedCountsOnDisconnect() {
+        val first = start()
+        repeat(257) { searches.receive("radio", response(first.tag), 1_100) }
+        searches.fail("Abgelehnt")
+        assertTrue(latest.receptions.isEmpty())
+        assertEquals(0L, latest.omitted)
+        val second = start(elapsed = 4_000)
+        searches.accept(4_000)
+        repeat(257) { searches.receive("radio", response(second.tag), 4_100) }
+        searches.disconnect("radio", "Getrennt")
+        assertEquals(256, latest.receptions.size)
+        assertEquals(1L, latest.omitted)
+    }
+
     private fun start(journal: String = "radio", elapsed: Long = 1_000) =
         checkNotNull(searches.start(journal, 2_000, elapsed, HopResolver.EMPTY))
 

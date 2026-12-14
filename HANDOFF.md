@@ -1,5 +1,7 @@
 # PocketMonitor · Übergabe vom 13. Dezember 2026
 
+Diese Übergabe dokumentiert 0.4.7. Den aktuellen Stand und die offenen Prüfungen für 0.4.8 enthält der [Projektstand](PROJECT_STATUS.md).
+
 ## Git-Stand vor der Übergabe
 
 Erfasst am 13. Dezember 2026 um 21:31 Uhr MEZ. Branch `main`, HEAD `820e2c9fc0e84d7e0bba10328877b6aaf8774012` (0.4.7, Build 12). Der lokale Verweis `origin/main` zeigt auf denselben Commit. Der Index war sauber. Im Arbeitsbaum war ausschließlich [PROJECT_STATUS.md](PROJECT_STATUS.md) ungestagt geändert. Es gab keine unversionierten Dateien. Die Übergabe aktualisiert zusätzlich die bereits versionierte `HANDOFF.md` im Arbeitsbaum.

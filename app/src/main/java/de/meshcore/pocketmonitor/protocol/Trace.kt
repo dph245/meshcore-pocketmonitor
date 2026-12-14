@@ -116,6 +116,11 @@ internal data class TraceRun(
 ) {
     val busy: Boolean get() = phase == TracePhase.CONFIRMING || phase == TracePhase.LISTENING
 
+    fun listeningAnswer(now: Long, deadline: Long): TraceRun? {
+        if (responseTimeoutMs != null && now >= deadline) return null
+        return copy(phase = TracePhase.ANSWERED, late = now >= deadline)
+    }
+
     fun matches(response: TraceResponse): Boolean =
         response.tag == tag && response.auth == auth && response.flags == path.flags && response.hashes == path.hashes
 }

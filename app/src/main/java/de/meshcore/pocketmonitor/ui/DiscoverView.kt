@@ -71,6 +71,10 @@ internal fun DiscoverView(
         } else {
             RunPicker(history.runs, selected, onSelect)
             Text(selected.statusText(), style = MaterialTheme.typography.bodySmall)
+            if (selected.phase != DiscoverPhase.AWAITING_REPLY && selected.omitted > 0) {
+                Text("Nur die ersten ${selected.receptions.size} Antworten werden angezeigt. ${selected.omitted} weitere gezählt.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             HorizontalDivider()
             if (selected.phase == DiscoverPhase.COMPLETE && selected.receptions.isEmpty()) {
                 Text("Keine Antworten.", style = MaterialTheme.typography.bodySmall)
@@ -148,8 +152,8 @@ private fun DiscoverRow(run: DiscoverRun, reception: DiscoverReception) {
 }
 
 private fun DiscoverRun.answerCount(): String {
-    val count = if (phase == DiscoverPhase.AWAITING_REPLY) 0 else receptions.size
-    return if (count == 1) "1 Antwort" else "$count Antworten"
+    val count = if (phase == DiscoverPhase.AWAITING_REPLY) 0L else receptions.size + omitted
+    return if (count == 1L) "1 Antwort" else "$count Antworten"
 }
 
 private fun DiscoverRun.statusText() = when (phase) {

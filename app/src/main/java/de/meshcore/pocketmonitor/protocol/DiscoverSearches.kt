@@ -27,6 +27,7 @@ internal data class DiscoverRun(
     val listenUntilMs: Long? = null,
     val message: String? = null,
     val receptions: List<DiscoverReception> = emptyList(),
+    val omitted: Long = 0,
 ) {
     val busy: Boolean get() = phase == DiscoverPhase.AWAITING_REPLY || phase == DiscoverPhase.LISTENING
 }
@@ -38,24 +39,30 @@ internal data class DiscoverHistory(
     val busy: Boolean get() = runs.lastOrNull()?.busy == true
 }
 
+// A random start and odd step visit all 32-bit tags before repeating. Evicting a
+// run must not let a delayed response match a newly assigned tag.
+private fun discoverTags(): () -> UInt {
+    var tag = Random.nextInt().toUInt()
+    val step = Random.nextInt().toUInt() or 1u
+    return { tag.also { tag += step } }
+}
+
 /** Updated on the GATT handler. The published history survives BLE reconnects. */
-internal class DiscoverSearches(private val nextTag: () -> UInt = { Random.nextInt().toUInt() }) {
+internal class DiscoverSearches(private val nextTag: () -> UInt = discoverTags()) {
     private val mutableHistory = MutableStateFlow(DiscoverHistory())
     val history = mutableHistory.asStateFlow()
-    private val indexByTag = mutableMapOf<UInt, Int>()
     private var cooldownUntilMs = 0L
     private var receivingJournal: String? = null
 
     fun start(journalName: String, timeMs: Long, elapsedMs: Long, resolver: HopResolver): DiscoverRun? {
         if (history.value.busy || elapsedMs < cooldownUntilMs) return null
-        var tag = nextTag()
-        while (tag in indexByTag) tag = nextTag()
-        val run = DiscoverRun(tag, journalName, timeMs, elapsedMs, resolver)
         val runs = history.value.runs
-        indexByTag[tag] = runs.size
+        var tag = nextTag()
+        while (runs.any { it.tag == tag }) tag = nextTag()
+        val run = DiscoverRun(tag, journalName, timeMs, elapsedMs, resolver)
         cooldownUntilMs = elapsedMs + COOLDOWN_MS
         receivingJournal = journalName
-        mutableHistory.value = DiscoverHistory(runs + run, coolingDown = true)
+        mutableHistory.value = DiscoverHistory(runs.takeLast(MAX_RUNS - 1) + run, coolingDown = true)
         return run
     }
 
@@ -72,7 +79,7 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = { Random.nextI
     fun complete() = updateLatest { it.copy(phase = DiscoverPhase.COMPLETE) }
 
     fun fail(message: String) = updateLatest {
-        it.copy(phase = DiscoverPhase.FAILED, message = message, receptions = emptyList())
+        it.copy(phase = DiscoverPhase.FAILED, message = message, receptions = emptyList(), omitted = 0)
     }
 
     fun disconnect(journalName: String, message: String) {
@@ -83,6 +90,7 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = { Random.nextI
                 phase = DiscoverPhase.DISCONNECTED,
                 message = message,
                 receptions = if (run.listenUntilMs != null) run.receptions else emptyList(),
+                omitted = if (run.listenUntilMs != null) run.omitted else 0,
             )
         }
     }
@@ -105,11 +113,17 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = { Random.nextI
             response.nodeType != CompanionContact.TYPE_REPEATER
         ) return
 
-        val index = indexByTag[response.tag.toUInt()] ?: return
-        val run = history.value.runs[index]
+        val runs = history.value.runs
+        val index = runs.indexOfLast { it.tag == response.tag.toUInt() }
+        val run = runs.getOrNull(index) ?: return
         if (run.journalName != journalName || run.phase == DiscoverPhase.FAILED ||
             run.phase == DiscoverPhase.DISCONNECTED || elapsedMs < run.startedElapsedMs
         ) return
+
+        if (run.receptions.size >= MAX_RECEPTIONS) {
+            replace(index, run.copy(omitted = run.omitted + 1))
+            return
+        }
 
         val reception = DiscoverReception(
             response = response,
@@ -136,6 +150,8 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = { Random.nextI
     }
 
     companion object {
+        const val MAX_RUNS = 20
+        const val MAX_RECEPTIONS = 256
         const val COOLDOWN_MS = 2_000L
         const val LISTEN_MS = 8_000L
         const val REPLY_TIMEOUT_MS = 5_000L

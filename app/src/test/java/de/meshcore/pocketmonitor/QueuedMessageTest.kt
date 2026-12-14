@@ -10,6 +10,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueuedMessageTest {
+    @Test fun waitingAfterTransportTimeoutCannotOvertakePendingCommit() {
+        val step = MessageSyncStep()
+        step.acknowledgeWrite()
+        assertTrue(step.receive("0803ff00785634f241".hexToByteArray()))
+        // A timeout reason ends this step and would let WAITING start another dequeue.
+        assertNull(step.timeoutReason())
+        assertFalse(step.receive(byteArrayOf(QueuedMessage.WAITING.toByte())))
+        assertNull(step.result)
+        step.entryHandled()
+        assertEquals(MessageSyncStep.Result.NEXT, step.result)
+    }
+
+    @Test fun missingTransportEventsStillTimeOut() {
+        val noReply = MessageSyncStep()
+        noReply.acknowledgeWrite()
+        assertEquals("Zeitüberschreitung bei der Companion-Antwort", noReply.timeoutReason())
+        val noWrite = MessageSyncStep()
+        assertTrue(noWrite.receive(byteArrayOf(0x1b)))
+        assertEquals("Schreibbestätigung fehlt", noWrite.timeoutReason())
+        noWrite.acknowledgeWrite()
+        assertNull(noWrite.timeoutReason())
+        noWrite.entryHandled()
+        assertEquals(MessageSyncStep.Result.NEXT, noWrite.result)
+    }
+
     @Test
     fun decodesBothFirmwareLayouts() {
         val channel = QueuedMessage(MessageAddress.Channel(3), 0xf2345678, "Ada: Grüße", null)

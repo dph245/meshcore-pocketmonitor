@@ -157,6 +157,9 @@ class HistoryInstrumentation : Instrumentation() {
 
                 history.traceHistory.deletePreset(id, preset)
                 history.register(other, "Später", now)
+                // Interrupted scope changes after export, including a companion absent from the backup.
+                history.setGroupScopeDirty(id, true)
+                history.setGroupScopeDirty(other, true)
                 history.markAllChannelMessagesRead(id)
                 check(conversation.edit().putString("channel_order", "ALPHABETICAL").commit())
                 check(routes.edit().clear().commit())
@@ -167,6 +170,11 @@ class HistoryInstrumentation : Instrumentation() {
                     backup.restoreApp(it)
                 }
                 check(history.knownCompanions() == listOf(KnownCompanion(id, "Gesichert")))
+                check(history.groupScopeDirty(id) && history.groupScopeDirty(other))
+                history.register(other, "Erneut verbunden", now + 1)
+                check(history.groupScopeDirty(other))
+                history.setGroupScopeDirty(other, false)
+                check(!history.groupScopeDirty(other) && history.groupScopeDirty(id))
                 check(history.unreadConversations() == unread)
                 check(history.traceHistory.presets(id).single().route == route)
                 check(history.traceHistory.series(id, Long.MAX_VALUE, 1).single().radio.sf == 7)
@@ -219,6 +227,8 @@ class HistoryInstrumentation : Instrumentation() {
         try {
             HistoryDatabase(targetContext, name).use { helper ->
                 val history = CompanionHistory(helper)
+                history.register(oldId, "Testgerät", now)
+                history.setGroupScopeDirty(oldId, true)
                 val connection = CompanionConnection(targetContext, history)
                 ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                     server.soTimeout = 8_000
@@ -227,6 +237,7 @@ class HistoryInstrumentation : Instrumentation() {
                             socket.soTimeout = 10_000
                             val input = DataInputStream(socket.getInputStream())
                             val output = socket.getOutputStream()
+                            var resetSeen = false
                             var key = oldKey
                             var label = "Testgerät"
                             fun frame(payload: ByteArray) {
@@ -269,7 +280,15 @@ class HistoryInstrumentation : Instrumentation() {
                                         frame(publicFrame)
                                     }
                                     0x28 -> frame(byteArrayOf(0x15))
-                                    0x40 -> frame(byteArrayOf(0x1c))
+                                    0x36 -> {
+                                        check(!resetSeen && command.contentEquals(byteArrayOf(0x36, 0)))
+                                        resetSeen = true
+                                        frame(byteArrayOf(0))
+                                    }
+                                    0x40 -> {
+                                        check(resetSeen)
+                                        frame(byteArrayOf(0x1c))
+                                    }
                                     else -> error("Unerwarteter Companion-Testbefehl")
                                 }
                             }
@@ -281,6 +300,7 @@ class HistoryInstrumentation : Instrumentation() {
                             connection.status.first { it.management?.let { status -> status.available && !status.busy } == true }
                         }
                         val session = checkNotNull(ready.management).session
+                        check(!history.groupScopeDirty(oldId))
                         val captured = connection.captureSetup(session, includeIdentity = true)
                         check(captured.publicKey == oldId && captured.privateKey?.all { it == oldKey } == true)
                         val replacement = CompanionSetup(

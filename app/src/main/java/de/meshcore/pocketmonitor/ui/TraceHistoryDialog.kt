@@ -123,9 +123,9 @@ private fun TraceSeriesResults(series: TraceSeries, measurements: List<TraceMeas
         item {
             Text("${formatTraceTime(series.startedAtMs)} · ${series.status.label()}")
             series.message?.let { Text(it) }
-            Text("${summary.attempts} von ${series.options.count} Versuchen · ${summary.answered} beantwortet")
+            Text("${summary.attempts} von ${series.options.count} Versuchen · ${summary.accepted} vom Companion angenommen")
             Text("${summary.timeouts} Timeouts · ${summary.errors} Sendefehler · ${summary.aborted} abgebrochen")
-            Text("Erfolgsquote ${summary.rate?.let { String.format(Locale.GERMAN, "%.1f %%", it) } ?: "—"}")
+            Text(summary.answerRateText())
         }
         item {
             Text("Funkparameter beim Start", style = MaterialTheme.typography.titleSmall)
@@ -157,6 +157,15 @@ private fun TraceSeriesResults(series: TraceSeries, measurements: List<TraceMeas
         }
     }
 }
+
+internal fun TraceSummary.answerRateText() =
+    when (attempts) {
+        0 -> "Noch keine Versuche gespeichert"
+        1 -> "Beantwortete Versuche · $answered von 1 gespeichertem Versuch (${ratePercent()})"
+        else -> "Beantwortete Versuche · $answered von $attempts gespeicherten Versuchen (${ratePercent()})"
+    }
+
+private fun TraceSummary.ratePercent() = String.format(Locale.GERMAN, "%.1f %%", rate)
 
 private val historyTime = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss").withZone(ZoneId.systemDefault())
 private fun formatTraceTime(ms: Long) = historyTime.format(Instant.ofEpochMilli(ms))

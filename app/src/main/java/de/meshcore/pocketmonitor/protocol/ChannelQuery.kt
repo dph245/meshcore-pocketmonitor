@@ -6,11 +6,22 @@ internal data class ChannelSlot(val index: Int, val channel: RadioChannel) {
     fun signature() = Triple(index, channel.name, channel.identity)
 }
 
-internal class ChannelQuery(private val slot: Int? = null) : CompanionRead(
-    command = if (slot == null) byteArrayOf(GET_DEFAULT_FLOOD_SCOPE) else byteArrayOf(GET_CHANNEL, slot.toByte()),
-    responseCode = if (slot == null) DEFAULT_FLOOD_SCOPE else CHANNEL_INFO,
+internal class ChannelQuery(private val slot: Int? = null, val resetsScope: Boolean = false) : CompanionRead(
+    command = when {
+        resetsScope -> GroupSend.restoreScope
+        slot == null -> byteArrayOf(GET_DEFAULT_FLOOD_SCOPE)
+        else -> byteArrayOf(GET_CHANNEL, slot.toByte())
+    },
+    responseCode = when {
+        resetsScope -> CompanionProtocol.OK
+        slot == null -> DEFAULT_FLOOD_SCOPE
+        else -> CHANNEL_INFO
+    },
     responseSubtype = slot,
 ) {
+    val resetConfirmed: Boolean
+        get() = resetsScope && result?.contentEquals(byteArrayOf(CompanionProtocol.OK.toByte())) == true
+
     fun slotReadFailed(frame: ByteArray): Boolean {
         if (slot == null) return false
         val missingSlot = frame.contentEquals(byteArrayOf(CompanionProtocol.ERROR.toByte(), 0x02))
@@ -18,6 +29,14 @@ internal class ChannelQuery(private val slot: Int? = null) : CompanionRead(
     }
 
     companion object {
+        fun next(slot: Int, slots: Int, scopeQueried: Boolean, mtu: Int, version: Int, dirty: Boolean): ChannelQuery? =
+            when {
+                dirty && version >= GroupSend.SCOPE_MIN_VERSION -> ChannelQuery(resetsScope = true)
+                slot < slots -> ChannelQuery(slot)
+                !scopeQueried && mtu >= SCOPE_MTU && version >= SCOPE_MIN_VERSION -> ChannelQuery()
+                else -> null
+            }
+
         private const val GET_CHANNEL: Byte = 0x1f
         private const val GET_DEFAULT_FLOOD_SCOPE: Byte = 0x40
         const val CHANNEL_INFO = 0x12

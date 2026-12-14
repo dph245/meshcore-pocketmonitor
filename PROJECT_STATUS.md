@@ -1,9 +1,17 @@
 # MeshCore PocketMonitor – Projektstand
 
-Stand 13. Dezember 2026. Die App-Version ist
-`0.4.7` mit `versionCode` 12. Versionsname und Buildnummer stehen im
+Stand 14. Dezember 2026. Die App-Version ist
+`0.4.8` mit `versionCode` 13. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## Auditkorrekturen in 0.4.8
+
+- Der [Nachrichtenabruf](docs/message-sync.md) wartet auf die Writer-Identifikation und alle offenen SQLite-Commits, auch nach einem Sitzungswechsel. Ein vor dem Antwort-Timeout empfangenes `MSG_WAITING` löst nach Verarbeitung des verspäteten Eintrags oder einer gültigen Leerantwort genau einen Folgeabruf aus. Ohne Anfrage-ID bleibt die Zuordnung verspäteter Antworten bei einem bereits laufenden neuen Abruf mehrdeutig.
+- Beim App-Restore wartet PocketMonitor auch auf Writer aus Sitzungen ohne Geräteidentifikation. Unbestätigte Scope-Overrides aus lokaler Historie und Sicherung bleiben pro Companion erhalten. Ab Protokollversion 8 setzt die App sie beim Verbindungsaufbau zurück und löscht die Markierung erst nach Schreibbestätigung und gültigem `OK`.
+- Die Initialisierung prüft die Mindestlänge von `DEVICE_INFO` anhand von Protokollversion und Transportbudget.
+- Manuelle TRACE-Antworten gelten ab der Deadline als verspätet, auch wenn Android den Timer noch nicht ausgeführt hat. Die [Messhistorie](docs/trace-series.md) trennt den Anteil beantworteter gespeicherter Versuche von der Zahl der vom Companion angenommenen Aufträge.
+- DISCOVER hält die letzten 20 Läufe mit jeweils bis zu 256 Antwortzeilen im Speicher. Weitere Antworten werden gezählt. Das RX-Journal bleibt unabhängig davon.
 
 ## Implementiert
 
@@ -34,6 +42,12 @@ dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
 - `c846f51` bis `8363976` (22. November) ergänzten Empfangspfaddetails, Kartenpicker und größeren Kartendialog, einen platzsparenden Sync-Status, Kanal-Langdruckmenüs und das Sammel-Lesen. `eab4bda` und `59bfe3a` hielten die Pflege- und Testgeräte-Regeln in `AGENTS.md` fest.
 
 ## Letzter belegter Test- und Gerätestand
+
+- **0.4.8 (Build 13)** enthält die acht Auditkorrekturen einschließlich der nachträglich geprüften Randfälle. Beim Abschlussaudit bestanden jeweils 190 JVM-Tests in Debug und Release. Lint meldete je Variante 0 Fehler, 5 Warnungen und 1 Hinweis. Nach der Versionserhöhung liefen R8-Release-Build, Release-Tests und Release-Lint erfolgreich.
+- Nach Zertifikatsvergleich wurde die lokal mit dem Android-Debugschlüssel signierte Release-APK auf dem Moto G77 über 0.4.7 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `2ada97a3ccb068fa24d89cc64dd41ce11928e4c042a2014b5164782cd391449b`). Android meldete einen erfolgreichen Kaltstart in 591 ms.
+- Die Android-Instrumentierung wurde kompiliert. SQLite-Instrumentierung, BLE-Simulation, Dauerbetrieb und LoRa-Funk wurden für diesen Stand noch nicht praktisch geprüft.
+
+### Frühere Prüfungen
 
 - 0.4.7 (Build 12) enthält Nachbartabelle, Repeater-Routing mit Retries und Flood-Fallback sowie die Repeater-CLI. Der R8-Release-Build und 166 JVM-Tests waren erfolgreich. Release-Lint meldet 0 Fehler, 5 bestehende Warnungen und 1 Hinweis. Nach Zertifikatsabgleich auf dem Moto G77 über 0.4.6 installiert. Android meldete 0.4.7 (Build 12), die zurückgelesene APK war bytegleich und `MainActivity` startete kalt.
 - Praxisfreigabe für 0.4.7: Der Nutzer hat Repeater-CLI, Routing und Nachbarliste erfolgreich getestet und freigegeben. Einzelne Firmwarestände, Routen, Wiederholungen und Fehlerfälle wurden dabei nicht separat protokolliert.
@@ -95,9 +109,10 @@ Ein früherer lesender Vergleich mit MeshCore für Android v1.51.1 identifiziert
 
 ## Empfohlene nächste Schritte
 
-1. Bei einer gezielten Geräteprüfung auf dem Moto G77 die unabhängige Privat-Sortierung nach Prozessneustart nachstellen. Beim Sammel-Lesen aktive und archivierte Kanäle, einen zweiten Companion, eine Privatnachricht und einen neuen Kanaleingang einbeziehen.
-2. Für einen beauftragten Funk-Praxistest zwei eigene Companions und mindestens einen bekannten Repeater verwenden. Firmware-Commits, MTU und relevante Funkparameter dokumentieren. Zuerst Group-TX mit Scope und tatsächlichem Empfang am zweiten Knoten prüfen. Danach PM-Routing und ACK, DISCOVER, TRACE sowie Hintergrundempfang bei BLE-Abbruch und Reconnect prüfen.
-3. Bestehende Fachseiten bei der nächsten passenden Doku-Änderung mit dem Quellstand abgleichen. Anschließend die nächste Erweiterung nach dem gewünschten Schwerpunkt auswählen. QR-/Link-Austausch bietet sich für den Messenger-Alltag an. Für Repeater-Betrieb wäre Fernverwaltung der größere Ausbau.
+1. Für 0.4.8 zuerst die SQLite-Instrumentierung mit Scope-Restore ausführen. Mit simuliertem Companion langsame Commits, Reconnect und verspätete Leerantworten ohne HF prüfen.
+2. Bei einer gezielten Geräteprüfung auf dem Moto G77 die unabhängige Privat-Sortierung nach Prozessneustart nachstellen. Beim Sammel-Lesen aktive und archivierte Kanäle, einen zweiten Companion, eine Privatnachricht und einen neuen Kanaleingang einbeziehen.
+3. Für einen beauftragten Funk-Praxistest zwei eigene Companions und mindestens einen bekannten Repeater verwenden. Firmware-Commits, MTU und relevante Funkparameter dokumentieren. Zuerst Group-TX mit Scope und tatsächlichem Empfang am zweiten Knoten prüfen. Danach PM-Routing und ACK, DISCOVER, TRACE sowie Hintergrundempfang bei BLE-Abbruch und Reconnect prüfen.
+4. Bestehende Fachseiten bei der nächsten passenden Doku-Änderung mit dem Quellstand abgleichen. Anschließend die nächste Erweiterung nach dem gewünschten Schwerpunkt auswählen. QR-/Link-Austausch bietet sich für den Messenger-Alltag an. Für Repeater-Betrieb wäre Fernverwaltung der größere Ausbau.
 
 ## Quellen im Repository
 

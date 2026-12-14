@@ -145,7 +145,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
     }
 
     fun knownCompanions(): List<KnownCompanion> =
-        db.rawQuery("SELECT id, name FROM companion ORDER BY last_seen DESC, id", null)
+        db.rawQuery("SELECT id, name FROM companion WHERE last_seen <> -1 ORDER BY last_seen DESC, id", null)
             .use { cursor -> cursor.collect { KnownCompanion(getString(0), getString(1)) } }
 
     fun configure(companion: String, slots: List<ChannelSlot>, complete: Boolean) {

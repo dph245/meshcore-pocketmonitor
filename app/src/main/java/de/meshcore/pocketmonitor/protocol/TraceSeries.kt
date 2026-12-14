@@ -99,6 +99,7 @@ internal data class TraceSnrStats(val min: Double, val median: Double, val max: 
 internal class TraceSummary(measurements: List<TraceMeasurement>, hopCount: Int) {
     private val answeredMeasurements = measurements.filter { it.phase == TracePhase.ANSWERED }
     val attempts = measurements.size
+    val accepted = measurements.count { it.accepted }
     val answered = answeredMeasurements.size
     val timeouts = measurements.count { it.phase == TracePhase.TIMED_OUT }
     val errors = measurements.count { it.phase == TracePhase.FAILED }

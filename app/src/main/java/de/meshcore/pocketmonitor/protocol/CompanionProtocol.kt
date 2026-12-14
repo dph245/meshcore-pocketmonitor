@@ -88,7 +88,12 @@ internal class DiscoverCommandReply {
 }
 
 // A reply can arrive before Android dispatches the write-completion callback.
-internal class PendingReply(val command: CompanionProtocol.Command) {
+internal class PendingReply(
+    val command: CompanionProtocol.Command,
+    private val mtu: Int = CompanionProtocol.FULL_FRAME_MTU,
+) {
+    var malformed = false
+        private set
     private var writeComplete = false
     private var replyReceived = false
 
@@ -97,8 +102,22 @@ internal class PendingReply(val command: CompanionProtocol.Command) {
         return replyReceived
     }
 
-    fun receive(code: Int?): Boolean {
-        if (code != command.expectedReply) return false
+    fun receive(frame: ByteArray): Boolean {
+        if (frame.firstOrNull()?.toInt() != command.expectedReply) return false
+        if (command == CompanionProtocol.Command.DEVICE_QUERY) {
+            val version = frame.getOrNull(1)?.toInt()?.and(0xff) ?: 0
+            // v3 adds the fixed device fields, v9 the repeat flag, v10 the path hash mode.
+            val required = when {
+                version >= 10 -> 82
+                version >= 9 -> 81
+                version >= 3 -> 80
+                else -> 2
+            }
+            if (version == 0 || frame.size < minOf(required, mtu - 3)) {
+                malformed = true
+                return false
+            }
+        }
         replyReceived = true
         return writeComplete
     }

@@ -96,13 +96,72 @@ internal data class QueuedMessage(
     }
 }
 
+/** One session's dequeue state, confined to the companion handler. */
+internal class MessageSyncQueue {
+    var waiting = true
+    var step: MessageSyncStep? = null
+        private set
+    var writerReady = false
+    private var resumeAfterLateReply = false
+    private var pendingCommits = 0
+    val hasPendingCommits get() = pendingCommits != 0
+
+    fun begin(): MessageSyncStep? {
+        if (!waiting || step != null || !writerReady || hasPendingCommits) return null
+        waiting = false
+        resumeAfterLateReply = false
+        return MessageSyncStep().also { step = it }
+    }
+
+    fun end(more: Boolean = false) {
+        // A pre-timeout WAITING must not trigger a retry until the late reply is handled.
+        resumeAfterLateReply = !more && waiting && step?.awaitingReply == true
+        step = null
+        waiting = more
+    }
+
+    fun receive(frame: ByteArray): MessageSyncStep? {
+        val active = step
+        if (active != null) return active.takeIf { it.receive(frame) }
+        // A late NO_MORE_MESSAGES needs no writer commit.
+        if (frame.singleOrNull() == QueuedMessage.EMPTY.toByte()) entryHandled(null)
+        return null
+    }
+
+    fun queued() {
+        pendingCommits++
+    }
+
+    fun committed(owner: MessageSyncStep?) {
+        check(pendingCommits > 0)
+        pendingCommits--
+        entryHandled(owner)
+    }
+
+    fun entryHandled(owner: MessageSyncStep?) {
+        if (owner != null && owner === step) owner.entryHandled()
+        if (owner == null && step == null && resumeAfterLateReply) {
+            resumeAfterLateReply = false
+            waiting = true
+        }
+    }
+}
+
 /** A dequeue step has no request ID. Its reply can precede the GATT write callback. */
 internal class MessageSyncStep {
+    val command = byteArrayOf(QueuedMessage.NEXT.toByte())
     var writeComplete = false
         private set
     private var entryHandled = false
     private var replyCode: Int? = null
-    val receivedReply: Boolean get() = replyCode != null
+    val awaitingReply: Boolean get() = writeComplete && replyCode == null
+    // Only the transport and firmware reply have a deadline. Once both arrived,
+    // the writer owns the entry until commit or session failure.
+    fun timeoutReason(): String? = when {
+        !writeComplete -> "Schreibbestätigung fehlt"
+        replyCode != null -> null
+        else -> "Zeitüberschreitung bei der Companion-Antwort"
+    }
 
     enum class Result { NEXT, EMPTY, REJECTED, MALFORMED }
 

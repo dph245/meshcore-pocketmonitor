@@ -13,11 +13,17 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal class ReceptionWriter(
-    private val history: CompanionHistory,
+    historyProvider: () -> CompanionHistory,
     previousWriter: Job? = null,
     private val onIdentified: (KnownCompanion) -> Unit,
     private val onError: (String) -> Unit,
 ) {
+    constructor(history: CompanionHistory, previousWriter: Job? = null,
+                onIdentified: (KnownCompanion) -> Unit, onError: (String) -> Unit) :
+        this({ history }, previousWriter, onIdentified, onError)
+
+    private val history by lazy(historyProvider)
+
     private sealed interface Event {
         data class Frame(val frame: RxFrame) : Event
         data class Queued(
@@ -38,6 +44,8 @@ internal class ReceptionWriter(
     // Drain accepted notifications on normal disconnect, independently of the connection handler.
     internal val completion = CoroutineScope(Dispatchers.IO).launch {
         try {
+            // Restore joins only the latest writer, even if this session never receives SELF_INFO.
+            previousWriter?.join()
             var companion: KnownCompanion? = null
             var decoding = ChannelDecoding.default
             var backfill = launch {}
@@ -49,7 +57,6 @@ internal class ReceptionWriter(
             while (true) {
                 when (val current = event ?: break) {
                     is Event.Identity -> {
-                        previousWriter?.join()
                         val identified = current.companion
                         if (companion?.id != identified.id) {
                             decoding = ChannelDecoding.default

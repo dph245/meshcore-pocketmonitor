@@ -66,6 +66,7 @@ import de.meshcore.pocketmonitor.protocol.DiscoverSearches
 import de.meshcore.pocketmonitor.protocol.FloodScope
 import de.meshcore.pocketmonitor.protocol.PendingReply
 import de.meshcore.pocketmonitor.protocol.CompanionContact
+import de.meshcore.pocketmonitor.protocol.MessageSyncQueue
 import de.meshcore.pocketmonitor.protocol.MessageSyncStep
 import de.meshcore.pocketmonitor.protocol.QueuedMessage
 import de.meshcore.pocketmonitor.protocol.ChannelSlot
@@ -367,6 +368,8 @@ internal class CompanionConnection(private val context: Context, private val his
 
     private var current: Session? = null
     private var previousWriter: Job? = null
+    // A previous writer can report a failed dequeue after its session disconnected.
+    private val failedQueueCommits = mutableSetOf<String>()
     private sealed interface Target {
         val name: String
 
@@ -548,12 +551,30 @@ internal class CompanionConnection(private val context: Context, private val his
         private val publishRepeaters = Runnable { publishRepeaterWindow() }
         private var groupBlocked = false
         private val writer = ReceptionWriter(history, previousWriter, onIdentified = { identified ->
-            handler.post { if (current === this) mutableCompanion.value = identified }
+            handler.post {
+                if (current === this) {
+                    mutableCompanion.value = identified
+                    // Identification runs after the previous writer has drained and this
+                    // companion has been registered. Never wait on the handler itself.
+                    if (identified.id == journalName) {
+                        if (failedQueueCommits.remove(identified.id)) {
+                            val message = "Vorheriger Nachrichtenabruf konnte nicht gespeichert werden. Erneut verbinden."
+                            historyError = message
+                            finish(message, error = true)
+                        } else {
+                            syncQueue.writerReady = true
+                            handler.post(resumeMessageSync)
+                        }
+                    }
+                }
+            }
         }, onError = { message ->
             handler.post {
                 if (current === this) {
                     historyError = message
                     finish(message, error = true)
+                } else if (syncQueue.hasPendingCommits) {
+                    journalName?.let(failedQueueCommits::add)
                 }
             }
         })
@@ -611,9 +632,9 @@ internal class CompanionConnection(private val context: Context, private val his
         private var discoverDisabled: String? = null
         private var commandChannelUncertain = false
         private var timeout: Runnable? = null
-        private var messageSync: MessageSyncStep? = null
+        private val syncQueue = MessageSyncQueue()
+        private val messageSync get() = syncQueue.step
         private var messageSyncWarning: String? = null
-        private var messagesWaiting = true
         private var initialTelemetryPending = true
         private val resumeMessageSync = Runnable { guarded { startMessageSync() } }
         private var contactsByPrefix = emptyMap<String, List<CompanionContact>>()
@@ -850,42 +871,51 @@ internal class CompanionConnection(private val context: Context, private val his
                     return@guarded
                 }
                 val step = messageSync
-                val queueEntry = step?.receive(frame.bytes) ?: QueuedMessage.isQueueEntry(frame.code)
-                if (queueEntry) {
-                    // A reply may arrive after a timeout while the connection is still open.
+                val wasWaiting = syncQueue.waiting
+                val owner = syncQueue.receive(frame.bytes)
+                // Late entries also need a commit barrier, even if another reply
+                // already belongs to the current step.
+                if (owner != null || QueuedMessage.isQueueEntry(frame.code)) {
                     val mayBeTruncated = !isTcp && QueuedMessage.mayBeTruncated(frame.bytes.size, mtu)
                     if (QueuedMessage.isCliFrame(frame.bytes)) {
                         // CLI replies can echo credentials. They must never enter the journal.
                         (pendingRepeaterCli ?: management)?.repeaterExchange?.receiveCli(frame.bytes, mayBeTruncated)
                         repeaterCliProgress()
-                        step?.entryHandled()
-                        if (step != null) messageSyncProgress(step)
+                        syncQueue.entryHandled(owner)
+                        if (owner != null) messageSyncProgress(owner)
+                        else if (messageSync == null && syncQueue.waiting) handler.post(resumeMessageSync)
                         return@guarded
                     }
                     val accepted = writer.offerQueued(
                         frame, configuredSlots.toList(), contactsByPrefix, decodeText = !mayBeTruncated,
                     ) {
-                        if (step != null || mayBeTruncated) handler.post {
+                        handler.post {
+                            // Account for drained writes even after disconnect, but only
+                            // the current session may advance the command stream.
+                            syncQueue.committed(owner)
                             guarded {
                                 if (mayBeTruncated) {
                                     val warning = "BLE-MTU $mtu: Mindestens eine Abrufantwort könnte gekürzt sein und steht nur in Rohdaten."
                                     messageSyncWarning = warning
                                     mutableStatus.value = mutableStatus.value.copy(messageSyncError = warning)
                                 }
-                                if (step != null && messageSync === step) {
-                                    step.entryHandled()
-                                    messageSyncProgress(step)
+                                if (owner != null && messageSync === owner) messageSyncProgress(owner)
+                                else if (messageSync == null && syncQueue.waiting && !syncQueue.hasPendingCommits) {
+                                    handler.post(resumeMessageSync)
                                 }
                             }
                         }
                     }
-                    if (!accepted) finish("Nachricht konnte nicht ins RX-Journal übernommen werden.", error = true)
+                    // Writer callbacks are posted back to this same handler.
+                    if (accepted) syncQueue.queued()
+                    else finish("Nachricht konnte nicht ins RX-Journal übernommen werden.", error = true)
                     return@guarded
                 }
                 if (!writer.offer(frame)) {
                     finish("RX-Journal konnte ein Ereignis nicht übernehmen. Empfang beendet.", error = true)
                     return@guarded
                 }
+                if (!wasWaiting && syncQueue.waiting) handler.post(resumeMessageSync)
                 if (journalName != null && frame.code == CompanionProtocol.RF_LOG) {
                     repeaterAttribution.receive(frame.bytes, frame.timeMs, elapsedMs)?.let {
                         repeaterWindow.add(it)
@@ -916,7 +946,7 @@ internal class CompanionConnection(private val context: Context, private val his
                     repeaterAdminProgress()
                 }
                 if (frame.code == QueuedMessage.WAITING && frame.bytes.size == 1) {
-                    messagesWaiting = true
+                    syncQueue.waiting = true
                     handler.post(resumeMessageSync)
                 }
                 if (setupActive) {
@@ -996,6 +1026,11 @@ internal class CompanionConnection(private val context: Context, private val his
                     journalName = identity
                     updateFromSelfInfo(frame.bytes)
                 }
+                val complete = transaction.receive(frame.bytes)
+                if (transaction.malformed) {
+                    finish("Unvollständige oder ungültige Geräteinformationen.", error = true)
+                    return@guarded
+                }
                 if (transaction.command == Command.DEVICE_QUERY && frame.code == Command.DEVICE_QUERY.expectedReply) {
                     val version = frame.bytes.getOrNull(1)?.toInt()?.and(0xff) ?: 0
                     firmwareVersion = version
@@ -1008,7 +1043,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 if (frame.code == CompanionProtocol.ERROR) {
                     val code = frame.bytes.getOrNull(1)?.toInt()?.and(0xff)
                     finish("Companion meldet Fehler bei ${transaction.command} (Code ${code ?: "unbekannt"}).", error = true)
-                } else if (transaction.receive(frame.code)) {
+                } else if (complete) {
                     next(transaction.command)
                 }
             }
@@ -1141,11 +1176,23 @@ internal class CompanionConnection(private val context: Context, private val his
             }
         }
 
+        private fun scopeRecoveryMessage() = if ((firmwareVersion ?: 0) < GroupSend.SCOPE_MIN_VERSION) {
+            "Flood-Scope unbestätigt. Zurücksetzen erfordert Companion-Protokoll ab Version 8."
+        } else {
+            "Zurücksetzen des Flood-Scopes unbestätigt. Erneut verbinden, um es zu wiederholen."
+        }
+
         private fun startInitialMetadata() {
             if (!transportReady) return
             if (!initialMetadataPending || contactTransfer != null || commandChannelUncertain) return
             initialMetadataPending = false
-            nextMetadataQuery()
+            val dirty = try {
+                history.groupScopeDirty(checkNotNull(journalName))
+            } catch (_: SQLiteException) {
+                finish("Flood-Scope-Status konnte nicht gelesen werden.", error = true)
+                return
+            }
+            nextMetadataQuery(dirty)
         }
 
         fun refreshChannels() = guarded {
@@ -1158,16 +1205,14 @@ internal class CompanionConnection(private val context: Context, private val his
             nextMetadataQuery()
         }
 
-        private fun nextMetadataQuery() {
-            val query = when {
-                nextSlot < channelSlots -> ChannelQuery(nextSlot++)
-                !scopeQueried && mtu >= ChannelQuery.SCOPE_MTU &&
-                    (firmwareVersion ?: 0) >= ChannelQuery.SCOPE_MIN_VERSION ->
-                    ChannelQuery().also { scopeQueried = true }
-                else -> {
-                    finishMetadata()
-                    return
-                }
+        private fun nextMetadataQuery(dirty: Boolean = false) {
+            val query = ChannelQuery.next(nextSlot, channelSlots, scopeQueried, mtu, firmwareVersion ?: 0, dirty)
+            if (query == null) {
+                finishMetadata()
+                return
+            }
+            if (!query.resetsScope) {
+                if (nextSlot < channelSlots) nextSlot++ else scopeQueried = true
             }
             channelQuery = query
             publishCommandState()
@@ -1183,6 +1228,21 @@ internal class CompanionConnection(private val context: Context, private val his
         private fun channelProgress(query: ChannelQuery) {
             val frame = query.result ?: return
             clearTimeout()
+            if (query.resetsScope) {
+                if (query.resetConfirmed) {
+                    try {
+                        history.setGroupScopeDirty(checkNotNull(journalName), false)
+                    } catch (_: SQLiteException) {
+                        finish("Flood-Scope-Status konnte nicht gespeichert werden.", error = true)
+                        return
+                    }
+                } else if (frame.firstOrNull() == CompanionProtocol.OK.toByte()) {
+                    finishMetadata(uncertain = true)
+                    return
+                }
+                nextMetadataQuery()
+                return
+            }
             ChannelQuery.configuredSlot(frame)?.let(configuredSlots::add)
             if (ChannelQuery.emptySlot(frame)) emptyChannelSlots.add(frame[1].toInt() and 0xff)
             if (frame.firstOrNull() == ChannelQuery.DEFAULT_FLOOD_SCOPE.toByte()) {
@@ -1220,7 +1280,7 @@ internal class CompanionConnection(private val context: Context, private val his
             })
             if (uncertain) {
                 commandChannelUncertain = true
-                if (messagesWaiting) mutableStatus.value = mutableStatus.value.copy(
+                if (syncQueue.waiting) mutableStatus.value = mutableStatus.value.copy(
                     messageSyncError = "Nachrichtenabgleich ausstehend. Companion erneut verbinden.",
                 )
             }
@@ -1234,13 +1294,13 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun startMessageSync() {
             if (!transportReady) return
-            if (initialTelemetryPending || !messagesWaiting || messageSync != null || !mutableStatus.value.active || initialMetadataPending ||
+            if (initialTelemetryPending || !syncQueue.waiting || messageSync != null || !mutableStatus.value.active || initialMetadataPending ||
                 channelQuery != null || contactTransfer != null || telemetryQuery != null ||
                 searches.history.value.busy || traceCommand != null || group != null || privateCommand != null ||
                 management != null || setupActive || privatePathQuery != null || commandChannelUncertain
             ) return
             if (!isTcp && mtu < QueuedMessage.MIN_BLE_SYNC_MTU) {
-                messagesWaiting = false
+                syncQueue.waiting = false
                 mutableStatus.value = mutableStatus.value.copy(
                     messageSyncError = "Nachrichtenabruf pausiert: BLE-MTU $mtu, benötigt mindestens ${QueuedMessage.MIN_BLE_SYNC_MTU}. " +
                         "Bei WLAN-fähiger Firmware über TCP verbinden.",
@@ -1251,23 +1311,17 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private fun nextMessage() {
-            messagesWaiting = false
-            messageSync = MessageSyncStep()
+            val step = syncQueue.begin() ?: return
             if (!mutableStatus.value.syncingMessages) {
                 mutableStatus.value = mutableStatus.value.copy(syncingMessages = true, messageSyncError = messageSyncWarning)
                 publishCommandState()
             }
-            val step = checkNotNull(messageSync)
-            if (!write(byteArrayOf(QueuedMessage.NEXT.toByte()))) {
+            if (!write(step.command)) {
                 endMessageSync("Schreibvorgang konnte nicht gestartet werden")
                 return
             }
             timeout = Runnable {
-                val reason = when {
-                    !step.writeComplete -> "Schreibbestätigung fehlt"
-                    step.receivedReply -> "SQLite-Bestätigung fehlt"
-                    else -> "Zeitüberschreitung bei der Companion-Antwort"
-                }
+                val reason = step.timeoutReason() ?: return@Runnable
                 // Queue replies use distinct codes. After a confirmed transport write, a missing
                 // reply must not disable telemetry. Do not immediately repeat a dequeue.
                 endMessageSync(reason, uncertain = !step.writeComplete)
@@ -1282,14 +1336,19 @@ internal class CompanionConnection(private val context: Context, private val his
                     // Some BLE UART implementations drain multiple writes as one frame.
                     // Give the peripheral a connection interval before sending another command.
                     handler.postDelayed({
-                        guarded { if (messageSync === step) nextMessage() }
+                        guarded {
+                            if (messageSync === step) {
+                                syncQueue.end(more = true)
+                                nextMessage()
+                            }
+                        }
                     }, 100)
                 }
                 MessageSyncStep.Result.EMPTY -> {
-                    val repeat = messagesWaiting
+                    val repeat = syncQueue.waiting
                     endMessageSync()
                     if (repeat) {
-                        messagesWaiting = true
+                        syncQueue.waiting = true
                         startMessageSync()
                     }
                 }
@@ -1301,8 +1360,7 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun endMessageSync(reason: String? = null, uncertain: Boolean = false) {
             clearTimeout()
-            messageSync = null
-            messagesWaiting = false
+            syncQueue.end()
             if (uncertain) commandChannelUncertain = true
             val state = mutableStatus.value
             mutableStatus.value = state.copy(
@@ -1594,7 +1652,7 @@ internal class CompanionConnection(private val context: Context, private val his
             check(!commandBusy() && privateTx == null) { "Bitte den laufenden Companion-Vorgang abwarten." }
             check(mtu >= CompanionProtocol.CONTACT_FRAME_MTU) { "Companion-Setup benötigt eine BLE-MTU von mindestens 151." }
             check(!history.groupScopeDirty(checkNotNull(journalName))) {
-                "Der gespeicherte Standard-Scope ist unbestätigt. Companion erneut verbinden."
+                scopeRecoveryMessage()
             }
             setupActive = true
             publishCommandState()
@@ -1698,7 +1756,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 action is CompanionAction.LoginRoom && roomLogin != null -> "Eine Roomserver-Anmeldung läuft bereits."
                 action is CompanionAction.LoginRoom && action.command.size > mtu - 3 -> "BLE-MTU für die Anmeldung zu klein."
                 action is CompanionAction.LoginRoom && history.groupScopeDirty(checkNotNull(journalName)) ->
-                    "Flood-Scope unbestätigt. Companion erneut verbinden."
+                    scopeRecoveryMessage()
                 action is CompanionAction.Repeater -> repeaterUnavailable(action)
                 action is CompanionAction.LogoutRoom && roomLogin?.key == action.key -> "Die Anmeldung läuft noch."
                 action is CompanionAction.LogoutRoom && !validRoom(action.key) -> "Roomserver ist nicht verfügbar."
@@ -1837,7 +1895,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private fun repeaterUnavailable(action: CompanionAction.Repeater): String? = when {
             !validRepeater(action.key) -> "Repeater ist im Kontaktbuch nicht eindeutig oder nicht verfügbar."
             roomLogin != null -> "Bitte die laufende Roomserver-Anmeldung abwarten."
-            history.groupScopeDirty(checkNotNull(journalName)) -> "Flood-Scope unbestätigt. Companion erneut verbinden."
+            history.groupScopeDirty(checkNotNull(journalName)) -> scopeRecoveryMessage()
             action is CompanionAction.Repeater.Login && action.command.size > mtu - 3 ->
                 "BLE-MTU für die Anmeldung zu klein."
             action !is CompanionAction.Repeater.Login && action.key !in mutableRepeaterAdmin.value ->
@@ -2002,7 +2060,7 @@ internal class CompanionConnection(private val context: Context, private val his
             }.also { handler.postDelayed(it, receipt.waitMs) }
             publishCommandState()
             repeaterCliProgress()
-            messagesWaiting = true
+            syncQueue.waiting = true
             handler.post(resumeMessageSync)
         }
 
@@ -3067,12 +3125,9 @@ internal class CompanionConnection(private val context: Context, private val his
             when (run.phase) {
                 TracePhase.CONFIRMING -> updateTrace(answered)
                 TracePhase.LISTENING -> {
-                    if (run.responseTimeoutMs != null && now >= traceDeadline) {
-                        timeoutTrace(run.tag)
-                        return
-                    }
+                    val result = answered.listeningAnswer(now, traceDeadline) ?: return timeoutTrace(run.tag)
                     clearTraceTimer()
-                    updateTrace(answered.copy(phase = TracePhase.ANSWERED))
+                    updateTrace(result)
                 }
                 TracePhase.TIMED_OUT -> if (run.responseTimeoutMs == null) {
                     updateTrace(answered.copy(phase = TracePhase.ANSWERED, late = true))
@@ -3323,7 +3378,7 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private fun send(command: Command) {
-            pending = PendingReply(command)
+            pending = PendingReply(command, mtu)
             val pairing = if (!isTcp && command == Command.APP_START) " · ggf. BLE-PIN bestätigen" else ""
             waitFor("$command$pairing …", if (!isTcp && command == Command.APP_START) 60_000 else 10_000)
             if (!write(command.encode())) finish("$command konnte nicht gesendet werden.", error = true)
@@ -3433,7 +3488,7 @@ internal class CompanionConnection(private val context: Context, private val his
             }
             gatt = null
             val state = mutableStatus.value
-            val syncError = if (state.syncingMessages || (state.contacts.journalName != null && messagesWaiting)) {
+            val syncError = if (state.syncingMessages || (state.contacts.journalName != null && syncQueue.waiting)) {
                 "Nachrichtenabgleich unterbrochen. Beim nächsten Verbinden wird die restliche Warteschlange abgerufen."
             } else state.messageSyncError
             if (retry && !setupActive && connectedOnce && (!isTcp || tcpAutoReconnect.value)) {
