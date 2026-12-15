@@ -6,13 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,10 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -392,6 +398,46 @@ private fun ConversationSortMenu(order: ConversationOrder, select: (Conversation
 }
 
 @Composable
+private fun ChannelPageNavigation(
+    current: Int, total: Long?, hasOlder: Boolean, newer: () -> Unit, older: () -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val buttonStyle = MaterialTheme.typography.labelLarge
+    val pageStyle = MaterialTheme.typography.labelMedium
+    val full = "Seite $current von ${total ?: "…"}"
+    val compact = "$current / ${total ?: "…"}"
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve equal button widths so the page number stays centered.
+        val padding = 8.dp
+        val density = LocalDensity.current
+        val buttonWidth = maxOf(64.dp, with(density) {
+            maxOf(measurer.measure("‹ Neuere", buttonStyle).size.width,
+                measurer.measure("Ältere ›", buttonStyle).size.width).toDp()
+        } + padding * 2)
+        val available = constraints.maxWidth - 2 * with(density) { buttonWidth.roundToPx() }
+        val short = measurer.measure(full, pageStyle).size.width > available
+        val arrows = short && measurer.measure(compact, pageStyle).size.width > available
+        val button = Modifier.width(if (arrows) 48.dp else buttonWidth)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = newer, modifier = button, enabled = current > 1,
+                contentPadding = PaddingValues(horizontal = padding)) {
+                Text(if (arrows) "‹" else "‹ Neuere", Modifier.clearAndSetSemantics { contentDescription = "Neuere" },
+                    style = buttonStyle, maxLines = 1)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(if (short) compact else full, Modifier.clearAndSetSemantics { text = AnnotatedString(full) },
+                    style = pageStyle, maxLines = 1)
+            }
+            TextButton(onClick = older, modifier = button, enabled = hasOlder,
+                contentPadding = PaddingValues(horizontal = padding)) {
+                Text(if (arrows) "›" else "Ältere ›", Modifier.clearAndSetSemantics { contentDescription = "Ältere" },
+                    style = buttonStyle, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
 private fun PagedConversation(
     model: MonitorViewModel, companion: String, channel: HistoryChannel, onBack: () -> Unit, modifier: Modifier,
     kind: ConversationKind, privateSender: PrivateSender?, roomSenderNames: Map<String, String>, virtualKey: String?,
@@ -504,30 +550,25 @@ private fun PagedConversation(
                 draft = message.text
                 sendError = null
             })
-        val hasNewer = before != null
+        val newer = {
+            boundaries = boundaries.dropLast(1)
+            page = null
+            list.requestScrollToItem(0)
+        }
+        val older: () -> Unit = {
+            page?.rows?.firstOrNull()?.let {
+                boundaries = boundaries + MessageCursor(it.timestampSeconds, it.sequence)
+                page = null
+                list.requestScrollToItem(0)
+            }
+        }
         val hasOlder = page?.hasOlder == true
-        if (!contactConversation || hasOlder || hasNewer) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (contactConversation) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween) {
-                if (!contactConversation || hasNewer) TextButton(enabled = hasNewer, onClick = {
-                    boundaries = boundaries.dropLast(1)
-                    page = null
-                    list.requestScrollToItem(0)
-                }) { Text(if (contactConversation) "Neuere" else "‹ Neuere") }
-                if (!contactConversation) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        val total = page?.let { boundaries.size + it.olderPages }
-                        Text("Seite ${boundaries.size} von ${total ?: "…"}", style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (!contactConversation || hasOlder) TextButton(enabled = hasOlder, onClick = {
-                    page?.rows?.firstOrNull()?.let {
-                        boundaries = boundaries + MessageCursor(it.timestampSeconds, it.sequence)
-                        page = null
-                        list.requestScrollToItem(0)
-                    }
-                }) { Text(if (contactConversation) "Ältere" else "Ältere ›") }
+        if (!contactConversation) {
+            ChannelPageNavigation(boundaries.size, page?.let { boundaries.size + it.olderPages }, hasOlder, newer, older)
+        } else if (before != null || hasOlder) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (before != null) TextButton(onClick = newer) { Text("Neuere") }
+                if (hasOlder) TextButton(onClick = older) { Text("Ältere") }
             }
         }
         if (contactConversation) {

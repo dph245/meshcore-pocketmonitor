@@ -7,7 +7,9 @@ dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
 
 ## Chat-Paging im Entwicklungsstand nach 0.4.9
 
-Im Kanalchat bleibt die Navigationszeile auch bei nur einer Seite sichtbar. Zwischen „Neuere“ und „Ältere“ steht einzeilig die aktuelle Seite mit der Gesamtzahl. Die Seitengröße bleibt bei 200 Nachrichten. Ältere Seiten behalten ihren Cursor bei neuen Eingängen. Die Gesamtzahl bezieht sich auf den bisherigen Navigationspfad und kann sich bei der Rückkehr zur neuesten Seite ändern.
+Im Kanalchat bleibt die Navigationszeile auch bei nur einer Seite sichtbar. Die App misst die Texte bei der aktuellen Schriftgröße. Bei knappem Platz wird „Seite 1 von 251“ zu „1 / 251“. Reicht die Breite weiterhin nicht aus, ersetzen Pfeile die Schaltflächentexte „Neuere“ und „Ältere“. Für Screenreader bleiben die vollständigen Bezeichnungen hinterlegt.
+
+Die Seitengröße bleibt bei 200 Nachrichten. Ältere Seiten behalten ihren Cursor bei neuen Eingängen. Die Gesamtzahl bezieht sich auf den bisherigen Navigationspfad und kann sich bei der Rückkehr zur neuesten Seite ändern.
 
 Die Historie speichert die letzte Seitenzählung für Companion, Unterhaltung, Cursor, Sortierung und Seitengröße zwischen. Unverwandte Funkframes und Nachrichten anderer Kanäle lösen keine neue Zählung aus. Schreibvorgänge für die betroffene Unterhaltung, Bereinigungen und Restore verwerfen den gespeicherten Wert. Privat- und Roomserver-Chats behalten ihre bisherige Navigation ohne Seitenzählung.
 
@@ -57,8 +59,24 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung d
 
 - **0.4.9 (Build 14)** wurde als Release auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden.
 - Im **Entwicklungsstand mit Chat-Paging** bestanden alle 196 Debug-JVM-Tests. Der vollständige Standardlauf von `HistoryInstrumentation` meldete auf dem Moto G77 unter der separaten App-ID `de.meshcore.pocketmonitor.historycheck14` **PASS**. Er umfasste auch SQLite-Migration, Companion-Isolation, Nachrichtenabgleich, verschlüsselten Backup-Restore sowie Companion-Setup und TRACE-Serien über simuliertes TCP auf localhost.
-- Die SQLite-Regressionstests prüften 200, 201, 400, 401 und 50.001 Nachrichten, gleiche Zeitstempel ohne Lücken oder Dubletten, einen neuen Eingang bei geöffneter älterer Seite und die Rücknavigation nach automatischer Bereinigung. Der Zähler für SQL-Seitenzählungen blieb nach einem unverwandten Funkframe und einer Nachricht in einem anderen Kanal unverändert. Eine visuelle Prüfung der Compose-Navigation und Laufzeitmessungen auf dem Gerät stehen aus.
+- Die SQLite-Regressionstests prüften 200, 201, 400, 401 und 50.001 Nachrichten, gleiche Zeitstempel ohne Lücken oder Dubletten, einen neuen Eingang bei geöffneter älterer Seite und die Rücknavigation nach automatischer Bereinigung. Der Zähler für SQL-Seitenzählungen blieb nach einem unverwandten Funkframe und einer Nachricht in einem anderen Kanal unverändert.
 - Der frühere Abbruch in `verifyPrivateContactFilter` ist behoben. Der Test prüft für einen Room-Beitrag zwei verknüpfte Queue-Einträge und null Funkempfänge. Beide TCP-Fixtures prüfen die lokale Temperaturabfrage `27 00 00 00` (hex) und antworten mit dem eigenen Schlüsselpräfix und 25,0 °C. BLE-Simulation, Dauerbetrieb und realer LoRa-Funk waren nicht Teil dieses Laufs.
+
+### Abnahme der Kanalnavigation auf dem Moto G77
+
+Die separate Debug-App `de.meshcore.pocketmonitor.pagingbench14` verwendete den produktiven `ChannelView` mit synthetischen SQLite-Daten. Die adaptive Navigation bestand die Sicht- und Bedienprüfung in Standardgröße sowie bei 320 und 240 dp mit jeweils 150 % Schrift. Bei 320 dp blieben „1 / 2“ und „1 / 251“ vollständig lesbar. Bei 240 dp funktionierte das Blättern in beide Richtungen mit Pfeilen. Beim Übergang von 200 auf 201 Nachrichten und beim Blättern blieb der Bereich mit Scope und Eingabefeld bei 320 dp pixelgleich.
+
+Die Tabelle zeigt die mediane Lesezeit über das ViewModel für 200 Nachrichten aus einem Verlauf mit 50.001 Einträgen. Pro Fall und Stand liefen 25 Abrufe. Bei allen Cache-Treffern entfiel die SQL-Zählung.
+
+| Abruf | Vor der Anpassung (`6a4674d`) | Adaptive Navigation |
+|---|---:|---:|
+| Seite 1 mit Neuzählung | 14,33 ms | 14,52 ms |
+| Seite 1 mit Cache | 3,83 ms | 3,99 ms |
+| Seite 2 mit Neuzählung | 21,07 ms | 21,25 ms |
+
+Die Scrollmessung mit Android `gfxinfo` erfolgte auf `6a4674d` vor der UI-Anpassung. Bei identischen Gesten in je drei Durchläufen meldete Android für 200 Nachrichten 4 von 1.454 Frames als ruckelnd (0,28 %) und für 50.001 Nachrichten 2 von 1.434 (0,14 %). Der Median der P95-Framezeiten lag bei 31 bzw. 25 ms. Bei zwölf Seitenwechseln waren es 1 von 1.684 Frames (0,06 %), P95 13 ms und P99 73 ms.
+
+Bei 240 dp und 150 % Schrift bricht der Platzhalter im Eingabefeld weiterhin um. TalkBack, R8-Release und reale Funklast waren nicht Teil der Prüfung. Die Test-App wurde entfernt. Die Prüfsumme der Haupt-APK blieb unverändert.
 
 ### Frühere Prüfungen
 
