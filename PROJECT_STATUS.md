@@ -1,9 +1,13 @@
 # MeshCore PocketMonitor – Projektstand
 
 Stand 15. Dezember 2026. Die App-Version ist
-`0.4.10` mit `versionCode` 15. Versionsname und Buildnummer stehen im
+`0.4.11` mit `versionCode` 16. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## CLI-Eingabe in 0.4.11
+
+Das gemeinsame [Befehlsfeld](app/src/main/java/de/meshcore/pocketmonitor/ui/CompanionTerminal.kt) für Companion und Repeater ergänzt die bestehende Compose-Einstellung `autoCorrectEnabled = false`. Beim Aufbau der Eingabeverbindung entfernt es in Androids `EditorInfo` das Flag `TYPE_TEXT_FLAG_AUTO_CORRECT` und setzt `TYPE_TEXT_FLAG_NO_SUGGESTIONS`. Die Tastatur-App entscheidet, ob sie diese Vorgaben berücksichtigt. Chatfelder, Befehlsverlauf und Senden-Taste bleiben unverändert.
 
 ## Adaptive Nachrichteneingabe in 0.4.10
 
@@ -62,6 +66,11 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung d
 - `c846f51` bis `8363976` (22. November) ergänzten Empfangspfaddetails, Kartenpicker und größeren Kartendialog, einen platzsparenden Sync-Status, Kanal-Langdruckmenüs und das Sammel-Lesen. `eab4bda` und `59bfe3a` hielten die Pflege- und Testgeräte-Regeln in `AGENTS.md` fest.
 
 ## Letzter belegter Test- und Gerätestand
+
+- **0.4.11 (Build 16)** wurde am 15. Dezember 2026 mit R8 gebaut. Alle 196 Release-JVM-Tests bestanden. Release-Lint meldete 0 Fehler, 6 Warnungen und 1 Hinweis.
+- Nach Zertifikatsvergleich wurde die mit dem lokalen Android-Debugschlüssel signierte `pocketmonitor-0.4.11-release.apk` auf dem Moto G77 über 0.4.10 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `dbc62231c795e99a0e701719882f9358fdccdded50e8edb57733c3dad7a8279d`). Android bestätigte den Kaltstart der `MainActivity` in 490 ms. Die Eingabe mit der Gerätetastatur in beiden CLIs ist noch offen.
+
+### Release 0.4.10
 
 - **0.4.10 (Build 15)** wurde am 15. Dezember 2026 mit R8 gebaut. Alle 196 Release-JVM-Tests bestanden. Release-Lint meldete 0 Fehler, 6 Warnungen und 1 Hinweis.
 - Nach Zertifikatsabgleich wurde die mit dem lokalen Android-Debugschlüssel signierte `pocketmonitor-0.4.10-release.apk` auf dem Moto G77 per Update über 0.4.9 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `5e5db6acb09485526a62c6f87814a8c78344403b4cac108c93fd4d598d028de6`). Android bestätigte den Kaltstart der `MainActivity` in 599 ms.

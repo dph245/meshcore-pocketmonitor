@@ -157,6 +157,8 @@ Mit „Nachbarn abfragen“ zeigt PocketMonitor die vom Repeater gemeldeten Nach
 
 Nach bestätigter Anmeldung als **Admin** öffnet „Repeater-CLI“ das Vollbildterminal des gewählten Repeaters. Wie im Companion-Terminal sind Antworten auswählbar und ältere Befehle mit ↑ und ↓ abrufbar und editierbar. Der Verlauf gehört zum jeweiligen Repeater in der aktuellen Companion-Sitzung. „Leeren“ leert die Ausgabe und erhält den Befehlsverlauf.
 
+In beiden Terminals fordert PocketMonitor die Android-Tastatur auf, Befehle ohne Autokorrektur und Wortvorschläge einzugeben. Ob die Tastatur das berücksichtigt, hängt von der Tastatur-App ab. Die Texteingabe in Chats bleibt unverändert.
+
 Jedes Senden führt einen einzelnen Funkversuch über den gewählten AUTO- oder Direct-Pfad aus. Bleibt die Antwort aus, kann der Repeater den Befehl trotzdem ausgeführt haben. Die Ausgabe kommt über die Companion-Nachrichtenwarteschlange. Der Abruf benötigt BLE-MTU 176 oder TCP. Bei langen Antworten kann BLE-MTU 179 erforderlich sein. Klartextbefehle und -antworten der CLI bleiben im flüchtigen Terminalverlauf.
 
 ### Gespeicherte Server-Passwörter

@@ -1,5 +1,6 @@
 package de.meshcore.pocketmonitor.ui
 
+import android.text.InputType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -37,6 +39,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -225,33 +228,35 @@ internal fun CliTerminal(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("> ", color = terminalPrompt, style = terminalStyle)
-                    BasicTextField(
-                        value = terminal.input,
-                        onValueChange = { terminal.input = it },
-                        modifier = Modifier.weight(1f).semantics { contentDescription = "Kommando" }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionUp -> terminal.recall(-1)
-                                    Key.DirectionDown -> terminal.recall(1)
-                                    Key.Enter, Key.NumPadEnter -> submit()
-                                    else -> return@onPreviewKeyEvent false
+                    CliKeyboard {
+                        BasicTextField(
+                            value = terminal.input,
+                            onValueChange = { terminal.input = it },
+                            modifier = Modifier.weight(1f).semantics { contentDescription = "Kommando" }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionUp -> terminal.recall(-1)
+                                        Key.DirectionDown -> terminal.recall(1)
+                                        Key.Enter, Key.NumPadEnter -> submit()
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    true
+                                },
+                            singleLine = true,
+                            textStyle = terminalStyle.copy(color = terminalText),
+                            cursorBrush = SolidColor(terminalPrompt),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                            decorationBox = { field ->
+                                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                                    if (command.isEmpty()) Text("Befehl eingeben", color = terminalMuted, style = terminalStyle,
+                                        maxLines = 1)
+                                    field()
                                 }
-                                true
                             },
-                        singleLine = true,
-                        textStyle = terminalStyle.copy(color = terminalText),
-                        cursorBrush = SolidColor(terminalPrompt),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submit() }),
-                        decorationBox = { field ->
-                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                                if (command.isEmpty()) Text("Befehl eingeben", color = terminalMuted, style = terminalStyle,
-                                    maxLines = 1)
-                                field()
-                            }
-                        },
-                    )
+                        )
+                    }
                     IconButton(onClick = { terminal.recall(-1) }, enabled = terminal.hasPrevious,
                         modifier = Modifier.semantics { contentDescription = "Älterer Befehl" }) {
                         Text("↑", color = if (terminal.hasPrevious) terminalPrompt else terminalMuted.copy(alpha = 0.55f))
@@ -265,4 +270,21 @@ internal fun CliTerminal(
             }
         }
     }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CliKeyboard(content: @Composable () -> Unit) {
+    // Compose's autoCorrectEnabled flag alone does not explicitly suppress IME suggestions.
+    InterceptPlatformTextInput(
+        interceptor = { request, next ->
+            next.startInputMethod { editor ->
+                request.createInputConnection(editor).also {
+                    editor.inputType = (editor.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT.inv()) or
+                        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }
+            }
+        },
+        content = content,
+    )
 }
