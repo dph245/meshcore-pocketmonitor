@@ -9,7 +9,7 @@ dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
 
 Bei ZInkCore und ZephCore gleicht PocketMonitor vor dem Kontaktabruf die Uhrzeit ab. Für den heuristisch erkannten vContact folgen Vorschau und Verlauf der lokalen Einfügereihenfolge. Die Originalzeitstempel und die Sortierung aller anderen Chats bleiben erhalten.
 
-Der Nutzer hat den vContact im Praxistest bestätigt. Das Release wurde auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden. Der neue SQLite-Instrumentierungstest wurde gebaut, aber nicht ausgeführt.
+Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung der lokalen Sortierung bestand auf dem Moto G77.
 
 ## Auditkorrekturen in 0.4.8
 
@@ -49,11 +49,15 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Das Release wurde auf dem 
 
 ## Letzter belegter Test- und Gerätestand
 
+- **0.4.9 (Build 14)** wurde als Release auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden.
+- Der vollständige Standardlauf von `HistoryInstrumentation` meldete auf dem Moto G77 unter der separaten Debug-App-ID `de.meshcore.pocketmonitor.historycheck14` **PASS**. Geprüft wurden unter anderem SQLite-Migration und Paging, Companion-Isolation, Nachrichtenabgleich, verschlüsselter Backup-Restore sowie Companion-Setup und TRACE-Serien über simuliertes TCP auf localhost. Der getestete Arbeitsbaum enthielt auch lokale Änderungen am Chat-Paging.
+- Der frühere Abbruch in `verifyPrivateContactFilter` ist behoben. Der Test prüft für einen Room-Beitrag zwei verknüpfte Queue-Einträge und null Funkempfänge. Beide TCP-Fixtures prüfen die lokale Temperaturabfrage `27 00 00 00` (hex) und antworten mit dem eigenen Schlüsselpräfix und 25,0 °C. BLE-Simulation, Dauerbetrieb und realer LoRa-Funk waren nicht Teil dieses Laufs.
+
+### Frühere Prüfungen
+
 - **0.4.8 (Build 13)** enthält die acht Auditkorrekturen einschließlich der nachträglich geprüften Randfälle. Beim Abschlussaudit bestanden jeweils 190 JVM-Tests in Debug und Release. Lint meldete je Variante 0 Fehler, 5 Warnungen und 1 Hinweis. Nach der Versionserhöhung liefen R8-Release-Build, Release-Tests und Release-Lint erfolgreich.
 - Nach Zertifikatsvergleich wurde die lokal mit dem Android-Debugschlüssel signierte Release-APK auf dem Moto G77 über 0.4.7 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `2ada97a3ccb068fa24d89cc64dd41ce11928e4c042a2014b5164782cd391449b`). Android meldete einen erfolgreichen Kaltstart in 591 ms.
 - Die Android-Instrumentierung wurde kompiliert. SQLite-Instrumentierung, BLE-Simulation, Dauerbetrieb und LoRa-Funk wurden für diesen Stand noch nicht praktisch geprüft.
-
-### Frühere Prüfungen
 
 - 0.4.7 (Build 12) enthält Nachbartabelle, Repeater-Routing mit Retries und Flood-Fallback sowie die Repeater-CLI. Der R8-Release-Build und 166 JVM-Tests waren erfolgreich. Release-Lint meldet 0 Fehler, 5 bestehende Warnungen und 1 Hinweis. Nach Zertifikatsabgleich auf dem Moto G77 über 0.4.6 installiert. Android meldete 0.4.7 (Build 12), die zurückgelesene APK war bytegleich und `MainActivity` startete kalt.
 - Praxisfreigabe für 0.4.7: Der Nutzer hat Repeater-CLI, Routing und Nachbarliste erfolgreich getestet und freigegeben. Einzelne Firmwarestände, Routen, Wiederholungen und Fehlerfälle wurden dabei nicht separat protokolliert.

@@ -127,6 +127,11 @@ internal class TraceInstrumentation(private val context: Context) {
                                     })
                                     0x0a -> frame(byteArrayOf(0x0a))
                                     0x14, 0x38 -> frame(byteArrayOf(15))
+                                    0x27 -> {
+                                        check(command.contentEquals(byteArrayOf(0x27, 0, 0, 0)))
+                                        val prefix = identity.take(12).hexToByteArray()
+                                        frame(byteArrayOf(0x8b.toByte(), 0) + prefix + "016700fa".hexToByteArray())
+                                    }
                                     0x28 -> frame(byteArrayOf(0x15))
                                     0x40 -> frame(byteArrayOf(0x1c))
                                     36 -> {

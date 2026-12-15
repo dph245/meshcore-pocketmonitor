@@ -269,6 +269,11 @@ class HistoryInstrumentation : Instrumentation() {
                                     }
                                     0x0a -> frame(byteArrayOf(0x0a))
                                     0x14, 0x38 -> frame(byteArrayOf(15))
+                                    0x27 -> {
+                                        check(command.contentEquals(byteArrayOf(0x27, 0, 0, 0)))
+                                        val prefix = ByteArray(6) { key }
+                                        frame(byteArrayOf(0x8b.toByte(), 0) + prefix + "016700fa".hexToByteArray())
+                                    }
                                     0x16 -> frame(ByteArray(82).apply {
                                         this[0] = 13
                                         this[1] = 14
@@ -659,9 +664,24 @@ class HistoryInstrumentation : Instrumentation() {
                 history.markAllChannelMessagesRead(other)
                 check(history.unreadConversations()[id] == setOf("pm:${client.publicKey}", roomId))
                 check(unknownRoomId in history.unreadConversations()[other].orEmpty())
-                check(history.messages(id, roomId, null).rows.single { it.text == "Room-Beitrag" }.let {
-                    it.sender == "Absenderpräfix C001CAFE" && it.receptionCount == 2L
-                })
+                val post = history.messages(id, roomId, null).rows.single { it.text == "Room-Beitrag" }
+                check(post.sender == "Absenderpräfix C001CAFE")
+                check(post.receptionCount == 0L && post.synchronized)
+                // Both queue entries must link to the same post without counting as radio receptions.
+                db.readableDatabase.rawQuery("""
+                    SELECT m.receptions, m.synchronized_count, r.companion, r.session, r.ordinal, r.code
+                    FROM message m JOIN rx r ON r.message_id = m.id
+                    WHERE m.id = ? AND m.companion = ? AND m.channel = ?
+                    ORDER BY r.ordinal
+                """, arrayOf(post.sequence.toString(), id, roomId)).use { cursor ->
+                    for (ordinal in 4L..5L) {
+                        check(cursor.moveToNext())
+                        check(cursor.getLong(0) == 0L && cursor.getLong(1) == 2L)
+                        check(cursor.getString(2) == id && cursor.getString(3) == "filter")
+                        check(cursor.getLong(4) == ordinal && cursor.getInt(5) == 0x10)
+                    }
+                    check(!cursor.moveToNext())
+                }
                 val names = mapOf("C001CAFE" to "Ada")
                 val namedRoom = history.messages(id, roomId, null, roomSenderNames = names).rows
                 check(namedRoom.single { it.text == "Room-Beitrag" }.sender == "Ada")
