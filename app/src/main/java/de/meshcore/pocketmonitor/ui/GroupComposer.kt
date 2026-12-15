@@ -2,13 +2,17 @@ package de.meshcore.pocketmonitor.ui
 
 import android.database.sqlite.SQLiteException
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,8 +30,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import de.meshcore.pocketmonitor.ble.GroupSender
 import de.meshcore.pocketmonitor.protocol.CompanionEvent
@@ -50,43 +56,65 @@ internal fun GroupComposer(
     val bytes = remember(draft) { GroupSend.textBytes(draft)?.size }
     val validScope = scope != null && sender?.scopes?.contains(scope) == true
     val tooLong = bytes != null && sender != null && bytes > sender.maxBytes
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { expanded = true }, enabled = sender != null && !submitting) {
-                Text("Scope · ${scope ?: GroupSend.DEFAULT} ▾")
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val sendButton: @Composable (Boolean) -> Unit = { compact ->
+        Button(onClick = { scope?.let { send(draft, it) } },
+            contentPadding = if (compact) PaddingValues(horizontal = 12.dp, vertical = 8.dp) else ButtonDefaults.ContentPadding,
+            enabled = sender != null && !sender.busy && !submitting && bytes != null && !tooLong && validScope) {
+            Text("Senden")
+        }
+    }
+    val counter: @Composable () -> Unit = {
+        if (sender != null) Text("${bytes ?: 0}/${sender.maxBytes} B", style = MaterialTheme.typography.labelSmall)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Allow for the field and button padding, the gap and a little editing space.
+        val textWidth = measurer.measure("Nachricht …", MaterialTheme.typography.bodyLarge).size.width
+        val buttonWidth = measurer.measure("Senden", MaterialTheme.typography.labelLarge).size.width
+        val stacked = constraints.maxWidth < textWidth + buttonWidth + with(density) { (32.dp + 48.dp + 8.dp).roundToPx() }
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { expanded = true }, enabled = sender != null && !submitting,
+                    modifier = Modifier.weight(1f, fill = false)) {
+                    Text("Scope · ${scope ?: GroupSend.DEFAULT} ▾")
+                }
+                DropdownMenu(expanded = expanded && sender != null, onDismissRequest = { expanded = false }) {
+                    sender?.scopes?.forEach { option ->
+                        DropdownMenuItem(text = { Text(option) }, onClick = {
+                            selectScope(option)
+                            expanded = false
+                        })
+                    }
+                }
+                if (!stacked) counter()
             }
-            DropdownMenu(expanded = expanded && sender != null, onDismissRequest = { expanded = false }) {
-                sender?.scopes?.forEach { option ->
-                    DropdownMenuItem(text = { Text(option) }, onClick = {
-                        selectScope(option)
-                        expanded = false
-                    })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = fieldValue, onValueChange = {
+                    input = it
+                    edit(it.text)
+                }, modifier = Modifier.weight(1f),
+                    placeholder = { Text("Nachricht") }, minLines = 1, maxLines = 3, isError = tooLong,
+                    enabled = !submitting)
+                if (!stacked) sendButton(false)
+            }
+            if (stacked) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { counter() }
+                    sendButton(true)
                 }
             }
-            if (sender != null && bytes != null) {
-                Text("$bytes/${sender.maxBytes} B", style = MaterialTheme.typography.labelSmall)
+            val hint = error ?: when {
+                submitting -> "Übergabe an den Companion …"
+                sender == null -> "Kanal offline oder auf dem verbundenen Companion nicht sendebereit."
+                scope != null && !validScope -> "Dieser Scope wird vom Companion nicht unterstützt."
+                draft.isNotBlank() && bytes == null -> "Nachricht enthält ungültige Zeichen."
+                else -> null
             }
+            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = fieldValue, onValueChange = {
-                input = it
-                edit(it.text)
-            }, modifier = Modifier.weight(1f),
-                placeholder = { Text("Nachricht") }, minLines = 1, maxLines = 3, isError = tooLong,
-                enabled = !submitting)
-            Button(onClick = { scope?.let { send(draft, it) } },
-                enabled = sender != null && !sender.busy && !submitting && bytes != null && !tooLong && validScope) {
-                Text("Senden")
-            }
-        }
-        val hint = error ?: when {
-            submitting -> "Übergabe an den Companion …"
-            sender == null -> "Kanal offline oder auf dem verbundenen Companion nicht sendebereit."
-            scope != null && !validScope -> "Dieser Scope wird vom Companion nicht unterstützt."
-            draft.isNotBlank() && bytes == null -> "Nachricht enthält ungültige Zeichen."
-            else -> null
-        }
-        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
