@@ -1,5 +1,16 @@
 package de.meshcore.pocketmonitor.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import de.meshcore.pocketmonitor.ble.ConnectionStatus
+import de.meshcore.pocketmonitor.protocol.CompanionAction
+import de.meshcore.pocketmonitor.protocol.CompanionManagement
+import de.meshcore.pocketmonitor.protocol.ContactCategory
+import de.meshcore.pocketmonitor.protocol.DiscoverInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +54,8 @@ private val discoverMessages = DiscoverWait.entries.map { "${it.message} $cooldo
 @Composable
 internal fun DiscoverView(
     history: DiscoverHistory,
+    connection: ConnectionStatus,
+    model: MonitorViewModel,
     unavailable: String?,
     onSend: () -> Unit,
     selectedTag: Long?,
@@ -50,6 +63,10 @@ internal fun DiscoverView(
     modifier: Modifier,
 ) {
     val selected = history.runs.lastOrNull { it.tag.toLong() == selectedTag } ?: history.runs.lastOrNull()
+    var details by remember(selected?.tag) { mutableStateOf<DiscoverReception?>(null) }
+    details?.let { reception ->
+        if (selected != null) DiscoverDetails(selected, reception, connection, model) { details = null }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -91,7 +108,7 @@ internal fun DiscoverView(
                 key(selected.tag) {
                     LazyColumn(Modifier.weight(1f)) {
                         itemsIndexed(selected.receptions, key = { index, _ -> index }) { _, reception ->
-                            DiscoverRow(selected, reception)
+                            DiscoverRow(selected, reception) { details = reception }
                             HorizontalDivider()
                         }
                     }
@@ -132,19 +149,21 @@ private fun DiscoverRun.label(): String =
     "${startedAtMs.asTime()} · ${answerCount()} · Tag ${tag.toString(16).uppercase().padStart(8, '0')}"
 
 @Composable
-private fun DiscoverRow(run: DiscoverRun, reception: DiscoverReception) {
+private fun DiscoverRow(run: DiscoverRun, reception: DiscoverReception, open: () -> Unit) {
     val response = reception.response
     val identity = remember(run.resolver, response.publicKeyOrPrefix) {
         run.resolver.resolve(response.publicKeyOrPrefix)
     }
     val prefix = identity.prefix.take(16)
+    val reported = run.answers[response.publicKeyOrPrefix to DiscoverInfo.OWNER]?.substringBefore('\n')?.trim()
     val name = when (identity.status) {
-        HopStatus.UNKNOWN -> "$prefix · unbekannt"
+        HopStatus.UNKNOWN -> reported?.ifBlank { null } ?: "$prefix · unbekannt"
         HopStatus.AMBIGUOUS -> "$prefix · mehrdeutig (${identity.matches.size})"
         HopStatus.UNIQUE -> identity.matches.single().name.ifBlank { prefix }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val repeater = response.nodeType == ContactCategory.REPEATER.type
+    Column(Modifier.fillMaxWidth().then(if (repeater) Modifier.clickable(onClickLabel = "Repeater-Details", onClick = open) else Modifier).padding(vertical = 5.dp)) {
+        Text(if (repeater) "$name  ›" else name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             DiscoverSnr("RX", reception.rxSnrDb)
             DiscoverSnr("TX", response.requestSnrDb)
@@ -182,4 +201,81 @@ private fun DiscoverSnr(direction: String, db: Double) {
         Text(String.format(Locale.GERMAN, "%s %+.2f dB", direction, db), style = MaterialTheme.typography.bodyMedium)
         SnrBars(db)
     }
+}
+
+@Composable
+private fun DiscoverDetails(
+    run: DiscoverRun, reception: DiscoverReception, connection: ConnectionStatus,
+    model: MonitorViewModel, dismiss: () -> Unit,
+) {
+    val key = reception.response.publicKeyOrPrefix.uppercase()
+    val same = run.companionId != null && run.companionId == connection.contacts.journalName
+    val management = connection.management?.takeIf { same }
+    val contact = connection.contacts.book?.list?.contacts?.find { same && it.publicKey == key }
+    val details = run.answers[key to DiscoverInfo.OWNER]
+    val reportedName = details?.substringBefore('\n')?.trim()
+    val owner = details?.substringAfter('\n')
+    val regions = run.answers[key to DiscoverInfo.REGIONS]
+    var editedName by remember { mutableStateOf<String?>(null) }
+    val name = editedName ?: reportedName?.takeIf { it.isNotBlank() } ?: key.take(8)
+    var pending by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val reason = when {
+        !reception.response.fullPublicKey -> "Nur ein Schlüsselpräfix empfangen."
+        management == null -> "Bitte denselben Companion verbinden."
+        !management.available -> "Companion erneut verbinden."
+        management.busy -> "Laufenden Companion-Vorgang abwarten."
+        else -> null
+    }
+    val enabled = reason == null && !pending
+    fun execute(action: CompanionAction) {
+        if (!enabled || management == null) return
+        pending = true
+        message = null
+        model.manageCompanion(management.session, action) { result ->
+            pending = false
+            result.onFailure { message = it.message }.onSuccess {
+                if (action is CompanionAction.AddContact) message = "Gespeichert. Schlüsselabfrage und Kontaktliste bestätigt."
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(contact?.displayName ?: "Repeater-Details") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(key, style = MaterialTheme.typography.bodySmall)
+                Text("Direkter Abruf ohne Hops. Ein abweichender Kontaktpfad wird vorübergehend geändert und anschließend wiederhergestellt.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton({ execute(CompanionAction.ReadDiscoverInfo(run.tag, key, DiscoverInfo.OWNER)) }, enabled = enabled) {
+                    Text("Name und Eigentümerinfo abrufen")
+                }
+                reportedName?.let { Text("Name · " + it.ifBlank { "Keine Angabe" }) }
+                owner?.let { Text("Eigentümerinfo · " + it.ifBlank { "Keine Angabe" }) }
+                OutlinedButton({ execute(CompanionAction.ReadDiscoverInfo(run.tag, key, DiscoverInfo.REGIONS)) }, enabled = enabled) {
+                    Text("Regionen (Scopes) abrufen")
+                }
+                regions?.let { Text(it.split(',').filter(String::isNotBlank).joinToString(", ").ifBlank { "Keine Regionen gemeldet." }) }
+                HorizontalDivider()
+                if (reception.response.fullPublicKey) {
+                    if (contact != null) {
+                        Text("Bereits im Kontaktbuch.")
+                    } else {
+                        OutlinedTextField(name, { editedName = it }, singleLine = true, label = { Text("Kontaktname") },
+                            supportingText = { Text("Maximal 31 UTF-8-Bytes · direkt ohne Hops") })
+                    }
+                    val add = CompanionAction.AddContact(key, name, ContactCategory.REPEATER, discovered = true)
+                    Button(
+                        onClick = { execute(add) },
+                        enabled = enabled && contact == null && connection.contacts.canRefresh &&
+                            CompanionManagement.addContact(add) != null,
+                    ) {
+                        Text("Als Repeater speichern")
+                    }
+                }
+                if (!pending && message != null) Text(message.orEmpty())
+                if (pending) Text("Warte auf Antwort …") else reason?.let { Text(it) }
+            }
+        },
+        confirmButton = { TextButton(dismiss) { Text("Schließen") } },
+    )
 }

@@ -1,9 +1,35 @@
 # MeshCore PocketMonitor – Projektstand
 
 Stand 15. Dezember 2026. Die App-Version ist
-`0.4.11` mit `versionCode` 16. Versionsname und Buildnummer stehen im
+`0.4.14` mit `versionCode` 19. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## DISCOVER in 0.4.14
+
+Je 210 JVM-Tests in Debug und Release bestanden. Lint meldet je 0 Fehler, 7 Warnungen und 1 Hinweis. Release-APK auf dem Moto G77 als Update installiert, bytegleich geprüft und MainActivity gestartet. Funkversuche mit Pfadwechsel und manueller Speicherung stehen aus.
+
+Die Abfrage erkennt Zero Hop bei 1–3 Byte Hash-Breite. Für bekannte Repeater mit Flood oder Zwischenstationen sichert die App den Kontaktpfad lokal pro Companion und Repeater. Sie setzt Zero Hop und prüft den Kontakt vor der ANON REQ. Bei Antwort, Ablehnung oder Funk-Timeout liest sie den Kontakt frisch, stellt nur den Pfad wieder her und prüft ihn erneut. Einen zwischenzeitlich anderen Mehrhop- oder Flood-Pfad lässt sie stehen. Bei Trennung oder unklarem seriellem Zustand kann Zero Hop auf dem Companion verbleiben. Der nächste manuelle Abruf desselben Ziels prüft die Sicherung und führt gegebenenfalls nur die Wiederherstellung aus. Für eine neue Funkabfrage anschließend erneut tippen.
+
+Beim manuellen Speichern schlägt die App ohne abgerufenen Namen die ersten acht Hex-Zeichen des Schlüssels vor. Auch einen temporären Typ-0-Eintrag kann sie nach vollständigem Listenabgleich auf ausdrücklichen Tastendruck beschreiben. Bei MeshCore `26079dea` kann das einen reservierten Platz belegen, der in der normalen Liste fehlt. Nach dem Firmware-OK prüft die App Schlüssel, Typ, Name und Zero Hop per Einzelabfrage und über die vollständige Liste. Nur beide Treffer zusammen bestätigen die Aufnahme. Die Beständigkeit nach Neustart ist damit nicht geprüft.
+
+Der Nutzer bestätigte vor 0.4.14 bei mehreren Repeatern den Abruf von Name, Eigentümerinfo und Regionen. Er meldete die Neustartsperre beim Speichern und die Pfadsperre bei bekannten Repeatern. Die konkrete Codierung ihrer Pfade ist unbekannt. Die Rückmeldung belegt noch keine Pfadwiederherstellung oder Speicherung mit Build 19.
+
+## DISCOVER in 0.4.13
+
+Release-Build, 203 JVM-Tests und Release-Lint erfolgreich. Auf dem Moto G77 als Update installiert, APK bytegleich geprüft und MainActivity gestartet. Der Funk-Test steht aus.
+
+Eine direkte ANON REQ vom Typ 2 liefert Name und Eigentümerinfo zusammen. Bei leerer Eigentümerinfo bleibt der Name erhalten und der Dialog zeigt „Keine Angabe“. Die Regionen werden separat mit Typ 1 abgerufen.
+
+Die Aufnahme ins Kontaktbuch erfolgt nur auf Tastendruck. Ist der vollständige öffentliche Schlüssel bereits im Kontaktbuch desselben Companions vorhanden, bleibt „Als Repeater speichern“ sichtbar und deaktiviert.
+
+## DISCOVER-Details in 0.4.12
+
+Release-Build, 202 JVM-Tests und Release-Lint erfolgreich. Auf dem Moto G77 als Update installiert, APK bytegleich geprüft und MainActivity gestartet. Der Funk-Test steht aus.
+
+Ein Tipp auf einen Repeater öffnet die Detailansicht. Nach Ende des Antwortfensters sind zwei getrennte Funkabfragen möglich. Der Abruf setzt denselben Companion, Protokoll ab 13, einen vollständigen Schlüssel und einen direkten Pfad ohne Zwischenstation voraus. Die Angaben bleiben im Arbeitsspeicher beim Suchlauf. Der Repeater meldet die für Flood freigegebenen Regionen, soweit sie in die Antwort passen. Der Kontaktname ist editierbar. Neue Repeater werden mit direktem Null-Hop-Pfad angelegt und über die Kontaktliste geprüft.
+
+Bei MeshCore `26079dea` legt `CMD_SEND_ANON_REQ` für unbekannte Ziele temporäre Einträge an. `lookupContactByPubKey` findet sie, `startContactsIterator` überspringt sie. Solange ein solcher Eintrag existiert, würde `CMD_ADD_UPDATE_CONTACT` nur den reservierten Platz ändern. Daher blockierte 0.4.12 das Schreiben in diesem Fall. Ab 0.4.14 gilt die oben beschriebene zweistufige Prüfung.
 
 ## CLI-Eingabe in 0.4.11
 
@@ -67,6 +93,7 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung d
 
 ## Letzter belegter Test- und Gerätestand
 
+- **0.4.14 (Build 19)** wurde auf dem Moto G77 über 0.4.13 installiert. [Prüfstand und offene Funkabnahme](#discover-in-0414)
 - **0.4.11 (Build 16)** wurde am 15. Dezember 2026 mit R8 gebaut. Alle 196 Release-JVM-Tests bestanden. Release-Lint meldete 0 Fehler, 6 Warnungen und 1 Hinweis.
 - Nach Zertifikatsvergleich wurde die mit dem lokalen Android-Debugschlüssel signierte `pocketmonitor-0.4.11-release.apk` auf dem Moto G77 über 0.4.10 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `dbc62231c795e99a0e701719882f9358fdccdded50e8edb57733c3dad7a8279d`). Android bestätigte den Kaltstart der `MainActivity` in 490 ms. Die Eingabe mit der Gerätetastatur in beiden CLIs ist noch offen.
 

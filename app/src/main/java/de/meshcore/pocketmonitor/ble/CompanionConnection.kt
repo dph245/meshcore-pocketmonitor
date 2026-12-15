@@ -62,6 +62,11 @@ import de.meshcore.pocketmonitor.protocol.CompanionProtocol.Command
 import de.meshcore.pocketmonitor.protocol.ContactListResult
 import de.meshcore.pocketmonitor.protocol.ContactListTransfer
 import de.meshcore.pocketmonitor.protocol.DiscoverCommandReply
+import de.meshcore.pocketmonitor.protocol.DiscoverInfoExchange
+import de.meshcore.pocketmonitor.protocol.DiscoverPath
+import de.meshcore.pocketmonitor.protocol.canWriteDiscovered
+import de.meshcore.pocketmonitor.protocol.discoverSaveError
+import de.meshcore.pocketmonitor.protocol.matchesDiscovered
 import de.meshcore.pocketmonitor.protocol.DiscoverReply
 import de.meshcore.pocketmonitor.protocol.DiscoverSearches
 import de.meshcore.pocketmonitor.protocol.FloodScope
@@ -199,6 +204,9 @@ private class ManagementTransaction(
     var cliPrefix: String? = null
     var channelChange: ChannelChange? = null
     var verifyingChannel = false
+    val discoverPath = (action as? CompanionAction.ReadDiscoverInfo)?.let { DiscoverPath(it.key) }
+    var discoverWriteAccepted = false
+    var infoExchange: DiscoverInfoExchange? = null
     var repeaterExchange: RepeaterAdminExchange? = null
     var repeaterCommand: RepeaterCommand? = null
 }
@@ -309,6 +317,7 @@ internal class CompanionConnection(private val context: Context, private val his
     private val virtualContacts = context.getSharedPreferences("virtual_contacts", Context.MODE_PRIVATE)
     fun virtualContactKey(companion: String): String? = virtualContacts.getString(companion, null)
 
+    private val discoverPaths = context.getSharedPreferences("discover_pending_paths", Context.MODE_PRIVATE)
     private val installedPrivateRoutes = context.getSharedPreferences("installed_private_routes", Context.MODE_PRIVATE)
     private val mutableStatus = MutableStateFlow(ConnectionStatus())
     val status = mutableStatus.asStateFlow()
@@ -977,6 +986,10 @@ internal class CompanionConnection(private val context: Context, private val his
                 if (frame.code in RepeaterAdmin.LOGIN_SUCCESS..RepeaterAdmin.STATUS_RESPONSE ||
                     frame.code == RepeaterNeighbourQuery.RESPONSE
                 ) {
+                    management?.infoExchange?.takeIf { mtu >= 179 || frame.bytes.size < mtu - 3 }?.let { exchange ->
+                        exchange.receive(frame.bytes)
+                        exchange.result?.let { finishManagement(output = it) }
+                    }
                     management?.repeaterExchange?.receive(frame.bytes, frame.timeMs)
                     repeaterAdminProgress()
                 }
@@ -1833,6 +1846,13 @@ internal class CompanionConnection(private val context: Context, private val his
                 action is CompanionAction.LoginRoom && action.command.size > mtu - 3 -> "BLE-MTU für die Anmeldung zu klein."
                 action is CompanionAction.LoginRoom && history.groupScopeDirty(checkNotNull(journalName)) ->
                     scopeRecoveryMessage()
+                action is CompanionAction.ReadDiscoverInfo && !searches.hasTarget(journalName, action) ->
+                    "Dieser Suchlauf gehört nicht zum verbundenen Companion."
+                action is CompanionAction.ReadDiscoverInfo && (firmwareVersion ?: 0) < 13 ->
+                    "ANON REQ für unbekannte Repeater benötigt Companion-Protokoll 13."
+                action is CompanionAction.ReadDiscoverInfo && mtu < CompanionProtocol.CONTACT_FRAME_MTU ->
+                    "Für die Kontaktprüfung ist BLE-MTU 151 oder TCP erforderlich."
+                action is CompanionAction.ReadDiscoverInfo && roomLogin != null -> "Eine Roomserver-Anmeldung läuft bereits."
                 action is CompanionAction.Repeater -> repeaterUnavailable(action)
                 action is CompanionAction.LogoutRoom && roomLogin?.key == action.key -> "Die Anmeldung läuft noch."
                 action is CompanionAction.LogoutRoom && !validRoom(action.key) -> "Roomserver ist nicht verfügbar."
@@ -1890,6 +1910,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 is CompanionAction.SetOtherParam -> Command.APP_START.encode()
                 is CompanionAction.SetPathHashWidth -> CompanionManagement.pathHashCommand(action.bytes)
                 is CompanionAction.SetGpsEnabled -> CompanionManagement.gpsCommand(action.enabled)
+                is CompanionAction.ReadDiscoverInfo -> action.info.command(action.key)
                 is CompanionAction.AddContact -> CompanionManagement.addContact(action)
                 is CompanionAction.RemoveContact -> CompanionManagement.removeContact(action.key)
                 is CompanionAction.SetContactFavorite -> {
@@ -1932,6 +1953,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 return@guarded
             }
             when (action) {
+                is CompanionAction.ReadDiscoverInfo -> writeManagement(ContactByKeyQuery(action.key))
                 is CompanionAction.AddContact, is CompanionAction.RemoveContact ->
                     prepareContactChange(action, command)
                 CompanionAction.ReadLocationSettings, CompanionAction.ReadRadioSettings, CompanionAction.ReadTraceRadio,
@@ -2228,6 +2250,8 @@ internal class CompanionConnection(private val context: Context, private val his
                 when {
                     action is CompanionAction.AddContact && exists ->
                         finishManagement(error = "Dieser öffentliche Schlüssel ist bereits im Kontaktbuch gespeichert.")
+                    action is CompanionAction.AddContact && action.discovered ->
+                        writeManagement(ContactByKeyQuery(key))
                     action is CompanionAction.RemoveContact && !exists ->
                         finishManagement(error = "Dieser Kontakt ist nicht mehr im Kontaktbuch gespeichert.")
                     else -> writeManagement(CompanionRead(command, CompanionProtocol.OK))
@@ -2257,6 +2281,39 @@ internal class CompanionConnection(private val context: Context, private val his
             }
         }
 
+        private fun discoverPathProgress(
+            tx: ManagementTransaction, request: CompanionAction.ReadDiscoverInfo, frame: ByteArray,
+        ) {
+            val path = checkNotNull(tx.discoverPath)
+            val id = privateRouteKey(request.key)
+            val saved = if (path.step == DiscoverPath.Step.READ) discoverPaths.getString(id, null) else null
+            when (val next = path.advance(frame, saved)) {
+                DiscoverPath.Next.Read -> writeManagement(ContactByKeyQuery(request.key))
+                is DiscoverPath.Next.Write -> {
+                    // Persist before touching the radio. Recovery only on an explicit request for this same pair.
+                    if (path.step == DiscoverPath.Step.SET &&
+                        !discoverPaths.edit().putString(id, path.original).commit()
+                    ) {
+                        finishManagement(error = "Pfad konnte nicht gesichert werden.")
+                        return
+                    }
+                    writeManagement(CompanionRead(next.bytes, CompanionProtocol.OK))
+                }
+                DiscoverPath.Next.Send -> {
+                    tx.infoExchange = DiscoverInfoExchange(request.info)
+                    writeManagement(CompanionRead(checkNotNull(request.info.command(request.key)), PrivateSend.SENT))
+                }
+                DiscoverPath.Next.Restored -> {
+                    discoverPaths.edit().remove(id).apply()
+                    finishManagement(output = path.output, error = path.failure)
+                }
+                is DiscoverPath.Next.Stop -> {
+                    if (path.step == DiscoverPath.Step.DONE) discoverPaths.edit().remove(id).apply()
+                    finishManagement(error = next.error, uncertain = next.uncertain)
+                }
+            }
+        }
+
         private fun managementProgress() {
             val tx = management ?: return
             val reply = tx.reply ?: return
@@ -2269,12 +2326,46 @@ internal class CompanionConnection(private val context: Context, private val his
                 channelChangeProgress(tx, channelChange, frame)
                 return
             }
+            val request = tx.action
+            if (request is CompanionAction.ReadDiscoverInfo && tx.discoverPath?.step != DiscoverPath.Step.RADIO) {
+                discoverPathProgress(tx, request, frame)
+                return
+            }
+            if (request is CompanionAction.AddContact && request.discovered && reply is ContactByKeyQuery) {
+                val contact = if (code == CompanionProtocol.CONTACT) CompanionContact.decode(frame) else null
+                when {
+                    tx.discoverWriteAccepted -> {
+                        val byKey = request.matchesDiscovered(contact)
+                        startContactTransfer { result ->
+                            val listed = (result as? ContactListResult.Complete)?.contacts?.any(request::matchesDiscovered)
+                            finishManagement(error = discoverSaveError(byKey, listed))
+                        }
+                    }
+                    request.canWriteDiscovered(frame) ->
+                        writeManagement(CompanionRead(checkNotNull(CompanionManagement.addContact(request)), CompanionProtocol.OK))
+                    contact == null -> finishManagement(error = "Kontaktprüfung fehlgeschlagen.")
+                    else -> finishManagement(error = "Schlüssel bereits belegt. Kontaktliste aktualisieren.")
+                }
+                return
+            }
             if (tx.verifyingScope == null && (code == CompanionProtocol.ERROR || code == CompanionProtocol.DISABLED)) {
                 val number = frame.getOrNull(1)?.toInt()?.and(0xff)
                 finishManagement(error = "Companion hat den Befehl abgelehnt${number?.let { " (Code $it)" }.orEmpty()}.")
                 return
             }
             when (val action = tx.action) {
+                is CompanionAction.ReadDiscoverInfo -> {
+                    val exchange = checkNotNull(tx.infoExchange)
+                    val sent = exchange.accept(frame)
+                    when {
+                        sent == null -> finishManagement(error = "Ungültige Sendebestätigung.", uncertain = true)
+                        sent.flood -> finishManagement(error = "Companion meldet Flood statt Direktversand.")
+                        exchange.result != null -> finishManagement(output = exchange.result)
+                        else -> timeout = Runnable {
+                            if (management === tx) finishManagement(error = "Keine gültige Antwort vom Repeater erhalten.")
+                        }.also { handler.postDelayed(it, sent.waitMs.coerceAtMost(120_000)) }
+                    }
+                }
                 CompanionAction.Reboot -> Unit // Explicit rejections are handled above.
                 is CompanionAction.Repeater -> {
                     val command = checkNotNull(tx.repeaterCommand)
@@ -2432,8 +2523,16 @@ internal class CompanionConnection(private val context: Context, private val his
                         finishManagement(error = error)
                     }
                 }
-                is CompanionAction.AddContact, is CompanionAction.RemoveContact ->
-                    verifyContactChange(action, reply.command)
+                is CompanionAction.AddContact -> when {
+                    !action.discovered -> verifyContactChange(action, reply.command)
+                    !frame.contentEquals(byteArrayOf(0)) ->
+                        finishManagement(error = "Ungültige Speicherbestätigung.", uncertain = true)
+                    else -> {
+                        tx.discoverWriteAccepted = true
+                        writeManagement(ContactByKeyQuery(action.key))
+                    }
+                }
+                is CompanionAction.RemoveContact -> verifyContactChange(action, reply.command)
                 is CompanionAction.SetContactFavorite -> {
                     if (reply is ContactByKeyQuery) {
                         val command = CompanionManagement.setContactFavorite(frame, action.key, action.favorite)
@@ -2609,9 +2708,24 @@ internal class CompanionConnection(private val context: Context, private val his
 
         private fun finishManagement(output: String? = null, error: String? = null, uncertain: Boolean = false) {
             val tx = management ?: return
-            management = null
             clearTimeout()
             val action = tx.action
+            val path = tx.discoverPath
+            if (!uncertain && path != null && path.beginRestore(output, error)) {
+                tx.infoExchange = null
+                writeManagement(ContactByKeyQuery(path.key))
+                return
+            }
+            management = null
+            val failure = when {
+                path?.original != null && path.step != DiscoverPath.Step.DONE ->
+                    "Ursprünglicher Pfad unbestätigt. $error Erneuter Abruf prüft die Wiederherstellung."
+                tx.discoverWriteAccepted && uncertain -> "Companion-OK erhalten. Speicherprüfung unvollständig. $error"
+                else -> error
+            }
+            if (action is CompanionAction.ReadDiscoverInfo) {
+                (output ?: path?.output)?.let { searches.recordInfo(journalName, action, it) }
+            }
             if (action is CompanionAction.LoginRoom && error != null && roomLogin?.key == action.key) {
                 finishRoomLogin()
             }
@@ -2626,8 +2740,8 @@ internal class CompanionConnection(private val context: Context, private val his
             }
             val contacts = mutableStatus.value.contacts
             publishCommandState(if (uncertain) contacts.copy(canRefresh = false) else contacts)
-            tx.completed(if (error == null) Result.success(output) else Result.failure(
-                IllegalStateException(if (uncertain) "$error Companion erneut verbinden." else error),
+            tx.completed(if (failure == null) Result.success(output) else Result.failure(
+                IllegalStateException(if (uncertain) "$failure Companion erneut verbinden." else failure),
             ))
             handler.post(resumeMessageSync)
         }
@@ -3405,7 +3519,7 @@ internal class CompanionConnection(private val context: Context, private val his
             val journalName = journalName ?: return@guarded
             if (contacts.journalName == null || discoverUnavailable() != null) return@guarded
             val run = searches.start(
-                discoverSession, System.currentTimeMillis(), SystemClock.elapsedRealtime(), contacts.resolverFor(journalName),
+                discoverSession, System.currentTimeMillis(), SystemClock.elapsedRealtime(), contacts.resolverFor(journalName), journalName,
             ) ?: return@guarded
             handler.removeCallbacks(discoverCooldownTimer)
             discoverCooldownTimer.run()
@@ -3529,9 +3643,15 @@ internal class CompanionConnection(private val context: Context, private val his
                 tx.completed(message)
             }
             group = null
-            management?.completed?.invoke(Result.failure(IllegalStateException(
-                "Verbindung getrennt. Ausführung des Companion-Befehls unbestätigt.",
-            )))
+            management?.let { tx ->
+                val reason = when {
+                    tx.discoverPath?.original != null ->
+                        "Verbindung getrennt. Pfad unbestätigt. Nach dem Verbinden erneut abrufen, um den Pfad zu prüfen."
+                    tx.discoverWriteAccepted -> "Companion-OK erhalten. Verbindung vor Abschluss der Speicherprüfung getrennt."
+                    else -> "Verbindung getrennt. Ausführung des Companion-Befehls unbestätigt."
+                }
+                tx.completed(Result.failure(IllegalStateException(reason)))
+            }
             management = null
             finishRepeaterCli(Result.failure(IllegalStateException(
                 "Verbindung getrennt. Ausführung des Repeater-Befehls unbestätigt.",

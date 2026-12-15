@@ -32,7 +32,8 @@ internal sealed interface CompanionAction {
     data class SetAutoAddAll(override val enabled: Boolean) : SetOtherParam
     data class SetPathHashWidth(val bytes: Int) : CompanionAction
     data class SetGpsEnabled(val enabled: Boolean) : CompanionAction
-    data class AddContact(val key: String, val name: String, val category: ContactCategory) : CompanionAction
+    data class ReadDiscoverInfo(val runTag: UInt, val key: String, val info: DiscoverInfo) : CompanionAction
+    data class AddContact(val key: String, val name: String, val category: ContactCategory, val discovered: Boolean = false) : CompanionAction
     data class RemoveContact(val key: String) : CompanionAction
     data class SetContactFavorite(val key: String, val favorite: Boolean) : CompanionAction
     data object ReadContactSettings : CompanionAction
@@ -259,7 +260,7 @@ internal object CompanionManagement {
             this[0] = ADD_CONTACT
             key.copyInto(this, 1)
             this[33] = action.category.type.toByte()
-            this[35] = 0xff.toByte()
+            this[35] = if (action.discovered) 0 else 0xff.toByte()
             name.copyInto(this, 100)
         }
     }

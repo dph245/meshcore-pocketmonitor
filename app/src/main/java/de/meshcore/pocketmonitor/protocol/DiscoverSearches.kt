@@ -28,6 +28,8 @@ internal data class DiscoverRun(
     val message: String? = null,
     val receptions: List<DiscoverReception> = emptyList(),
     val omitted: Long = 0,
+    val companionId: String? = null,
+    val answers: Map<Pair<String, DiscoverInfo>, String> = emptyMap(),
 ) {
     val busy: Boolean get() = phase == DiscoverPhase.AWAITING_REPLY || phase == DiscoverPhase.LISTENING
 }
@@ -54,12 +56,12 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = discoverTags()
     private var cooldownUntilMs = 0L
     private var receivingJournal: String? = null
 
-    fun start(journalName: String, timeMs: Long, elapsedMs: Long, resolver: HopResolver): DiscoverRun? {
+    fun start(journalName: String, timeMs: Long, elapsedMs: Long, resolver: HopResolver, companionId: String? = null): DiscoverRun? {
         if (history.value.busy || elapsedMs < cooldownUntilMs) return null
         val runs = history.value.runs
         var tag = nextTag()
         while (runs.any { it.tag == tag }) tag = nextTag()
-        val run = DiscoverRun(tag, journalName, timeMs, elapsedMs, resolver)
+        val run = DiscoverRun(tag, journalName, timeMs, elapsedMs, resolver, companionId = companionId)
         cooldownUntilMs = elapsedMs + COOLDOWN_MS
         receivingJournal = journalName
         mutableHistory.value = DiscoverHistory(runs.takeLast(MAX_RUNS - 1) + run, coolingDown = true)
@@ -93,6 +95,21 @@ internal class DiscoverSearches(private val nextTag: () -> UInt = discoverTags()
                 omitted = if (run.listenUntilMs != null) run.omitted else 0,
             )
         }
+    }
+
+    fun hasTarget(companionId: String?, request: CompanionAction.ReadDiscoverInfo): Boolean =
+        companionId != null && history.value.runs.any { run ->
+            run.tag == request.runTag && run.companionId == companionId &&
+                run.receptions.any { it.response.fullPublicKey && it.response.publicKeyOrPrefix == request.key }
+        }
+
+    fun recordInfo(companionId: String?, request: CompanionAction.ReadDiscoverInfo, text: String) {
+        if (!hasTarget(companionId, request)) return
+        val state = history.value
+        mutableHistory.value = state.copy(runs = state.runs.map { run ->
+            if (run.tag != request.runTag) run
+            else run.copy(answers = run.answers + ((request.key to request.info) to text))
+        })
     }
 
     fun updateResolver(journalName: String, resolver: HopResolver) {

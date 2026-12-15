@@ -1,5 +1,7 @@
 package de.meshcore.pocketmonitor
 
+import de.meshcore.pocketmonitor.protocol.CompanionAction
+import de.meshcore.pocketmonitor.protocol.DiscoverInfo
 import de.meshcore.pocketmonitor.protocol.CompanionContact
 import de.meshcore.pocketmonitor.protocol.DiscoverPhase
 import de.meshcore.pocketmonitor.protocol.DiscoverSearches
@@ -24,6 +26,22 @@ class DiscoverSearchesTest {
     private val searches = DiscoverSearches { ++tag }
     private val runs get() = searches.history.value.runs
     private val latest get() = runs.last()
+
+    @Test
+    fun detailAnswersStayWithTheRunAndCompanion() {
+        val run = searches.start("radio", 1000, 1000, HopResolver.EMPTY, "A")!!
+        searches.receive("radio", response(run.tag, id = key), 1200)
+        searches.accept(1500)
+        val query = CompanionAction.ReadDiscoverInfo(run.tag, key, DiscoverInfo.OWNER)
+        searches.recordInfo("B", query, "wrong")
+        searches.recordInfo("A", query.copy(key = keyWithSamePrefix), "wrong")
+        assertTrue(latest.answers.isEmpty())
+        searches.recordInfo("A", query, "Test\n")
+        searches.recordInfo("A", query.copy(info = DiscoverInfo.REGIONS), "Nord")
+        searches.disconnect("radio", "Ende")
+        assertEquals("Test\n", latest.answers[key to DiscoverInfo.OWNER])
+        assertEquals("Nord", latest.answers[key to DiscoverInfo.REGIONS])
+    }
 
     @Test
     fun correlatesOnlyValidZeroHopRepeaterRepliesAndKeepsBothSnrDirections() {

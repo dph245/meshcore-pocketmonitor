@@ -350,7 +350,8 @@ internal fun MonitorScreen(
                     }
                     if (discoverTab == 0) {
                         DiscoverView(
-                            discover, connection.discoverUnavailable, model::sendDiscover,
+                            discover, unavailable = connection.discoverUnavailable, onSend = model::sendDiscover,
+                            connection = connection, model = model,
                             selectedTag = selectedDiscoverTag,
                             onSelect = { selectedDiscoverTag = it },
                             modifier = Modifier.weight(1f),
