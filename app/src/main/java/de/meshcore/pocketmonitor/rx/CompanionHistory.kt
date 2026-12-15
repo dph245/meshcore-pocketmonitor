@@ -28,13 +28,14 @@ import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class KnownCompanion(val id: String, val name: String)
 internal data class HistoryChannel(
     val identity: String, val name: String, val slot: Int?, val lastIncoming: Long? = null,
 )
 internal data class HistoryPage<T>(
-    val rows: List<T>, val hasOlder: Boolean, val unreadThrough: Long? = null,
+    val rows: List<T>, val hasOlder: Boolean, val unreadThrough: Long? = null, val olderPages: Long = 0,
 )
 internal data class MessageCursor(val time: Long, val id: Long)
 internal data class Received(val ordinal: Long, val frame: RxFrame)
@@ -58,6 +59,29 @@ internal const val RADIO_RETENTION_DAYS_KEY = "radio_retention_days"
 internal val radioRetentionRange = 1..DEFAULT_HISTORY_AGE_DAYS
 
 internal class CompanionHistory(private val helper: HistoryDatabase) {
+    // Retain only the last requested count. Publish a pending entry before reading SQLite
+    // so a concurrent commit can invalidate it without waiting for the count.
+    private data class PageCount(
+        val companion: String, val channel: String, val before: MessageCursor?,
+        val localOrder: Boolean, val limit: Int,
+    ) {
+        // Excluded from key equality. Invalidation detaches this object even during a count.
+        @Volatile var pages: Long? = null
+    }
+    private val pageCount = AtomicReference<PageCount?>()
+    private val pageCountQueries = AtomicLong()
+    val pageCountQueryCount: Long get() = pageCountQueries.get()
+
+    private inline fun invalidateCount(companion: String, affected: (String) -> Boolean) {
+        val cached = pageCount.get() ?: return
+        if (cached.companion == companion && affected(cached.channel)) pageCount.compareAndSet(cached, null)
+    }
+
+    private fun messagesRemoved() {
+        pageCount.set(null)
+        changes.incrementAndGet()
+    }
+
     private val changes = AtomicLong()
     private val configChanges = AtomicLong()
     val configRevision: Long get() = configChanges.get()
@@ -94,7 +118,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             }
             count
         }
-        if (deleted > 0) changes.incrementAndGet()
+        if (deleted > 0) messagesRemoved()
 
         val compacted = try {
             database.execSQL("VACUUM")
@@ -130,6 +154,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                 restorePreferences()
             }
         }
+        pageCount.set(null)
         traceHistory.restored()
         configChanges.incrementAndGet()
         changes.incrementAndGet()
@@ -220,7 +245,10 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             database.delete("channel", "companion = ? AND identity = ?", args)
             true
         }
-        if (deleted) changes.incrementAndGet()
+        if (deleted) {
+            invalidateCount(companion) { it == identity }
+            changes.incrementAndGet()
+        }
         return deleted
     }
 
@@ -246,6 +274,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             val wireTime = group.wireTime(companion, now)
             group.begin(companion, channel, text, now, wireTime, scope, digest(wireTime)) to wireTime
         }
+        invalidateCount(companion) { it == channel.identity }
         changes.incrementAndGet()
         return send
     }
@@ -290,6 +319,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             )
             id to wireTime
         }
+        invalidateCount(companion) { it == PRIVATE_ID_PREFIX + contact.publicKey }
         changes.incrementAndGet()
         return send
     }
@@ -346,20 +376,27 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         val inserted = database.inTransaction {
             insertBatch(database, companion, session, frames, decoded, trackRepeats = true)
         }
-        if (inserted) changes.incrementAndGet()
+        if (inserted) {
+            invalidateCount(companion) { channel -> decoded.any { it?.payload?.channelIdentity == channel } }
+            changes.incrementAndGet()
+        }
     }
 
     fun appendQueued(companion: String, session: String, item: Received, slots: List<ChannelSlot>,
                      contactsByPrefix: Map<String, List<CompanionContact>>, decodeText: Boolean = true) {
         if (!item.frame.isJournalable()) return
         val database = db
+        var linkedChannel: String? = null
         val queued = if (decodeText) QueuedMessage.decode(item.frame.bytes) else null
         val inserted = database.inTransaction {
             insertBatch(database, companion, session, listOf(item), listOf(null)) { id ->
-                if (queued != null) linkQueued(database, companion, id, queued, slots, contactsByPrefix)
+                if (queued != null) linkedChannel = linkQueued(database, companion, id, queued, slots, contactsByPrefix)
             }
         }
-        if (inserted) changes.incrementAndGet()
+        if (inserted) {
+            invalidateCount(companion) { it == linkedChannel }
+            changes.incrementAndGet()
+        }
     }
 
     fun pendingRadio(companion: String, after: Long, through: Long): List<RxRow> =
@@ -381,6 +418,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         database.inTransaction {
             for ((id, message) in decoded) link(database, companion, id, message)
         }
+        invalidateCount(companion) { channel -> decoded.any { it.second.payload.channelIdentity == channel } }
         changes.incrementAndGet()
     }
 
@@ -473,7 +511,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         includeUnreadThrough: Boolean = false,
         roomSenderNames: Map<String, String> = emptyMap(),
         decoding: ChannelDecoding = ChannelDecoding.default,
-        virtualContactKey: String? = null,
+        virtualContactKey: String? = null, countPages: Boolean = false,
     ): HistoryPage<ChannelMessage> {
         // Capture the receipt boundary first so a concurrent arrival stays unread until loaded.
         val unreadThrough = if (includeUnreadThrough && before == null) {
@@ -530,7 +568,24 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                     })
             }
         }
-        return HistoryPage(rows.take(limit).asReversed(), rows.size > limit, unreadThrough)
+        // Count from the same cursor so newer arrivals do not shift an open older page.
+        val olderPages = if (countPages && rows.size > limit && limit > 0) {
+            val key = PageCount(companion, identity, before, localOrder, limit)
+            val cached = pageCount.get()
+            val hit = cached?.takeIf { it == key }?.pages
+            hit ?: run {
+                pageCount.set(key)
+                pageCountQueries.incrementAndGet()
+                val pages = db.rawQuery("SELECT count(*) FROM message WHERE companion = ? AND channel = ? $boundary",
+                    args.toTypedArray()).use {
+                    it.moveToFirst()
+                    ((it.getLong(0) - 1) / limit).coerceAtLeast(1)
+                }
+                key.pages = pages
+                pages
+            }
+        } else 0L
+        return HistoryPage(rows.take(limit).asReversed(), rows.size > limit, unreadThrough, olderPages)
     }
 
     fun prune(now: Long = System.currentTimeMillis(), radioRetentionDays: Int = DEFAULT_HISTORY_AGE_DAYS) {
@@ -549,7 +604,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             statement.bindLong(2, cutoff)
             while (true) {
                 val deleted = statement.executeUpdateDelete()
-                if (deleted > 0) changes.incrementAndGet()
+                if (deleted > 0) messagesRemoved()
                 if (deleted < 2000) break
             }
         }
@@ -557,7 +612,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             arrayOf(cutoff.toString()))
         val expiredPrivate = database.delete("message", "id IN (SELECT message_id FROM private_send WHERE created_at < ?)",
             arrayOf(cutoff.toString()))
-        if (expired + expiredPrivate > 0) changes.incrementAndGet()
+        if (expired + expiredPrivate > 0) messagesRemoved()
         database.execSQL("""
             DELETE FROM channel WHERE slot IS NULL AND NOT EXISTS (
                 SELECT 1 FROM message WHERE message.companion = channel.companion AND message.channel = channel.identity
@@ -578,6 +633,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             insertBatch(database, companion.id, session, frames, decoded, unread = false)
             database.execSQL("INSERT OR REPLACE INTO legacy_import VALUES (?, ?)", arrayOf<Any>(session, ordinal))
         }
+        invalidateCount(companion.id) { channel -> decoded.any { it?.payload?.channelIdentity == channel } }
         changes.incrementAndGet()
     }
 
@@ -672,9 +728,9 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
     }
 
     private fun linkQueued(database: SQLiteDatabase, companion: String, id: Long, queued: QueuedMessage,
-                           slots: List<ChannelSlot>, contactsByPrefix: Map<String, List<CompanionContact>>) {
+                           slots: List<ChannelSlot>, contactsByPrefix: Map<String, List<CompanionContact>>): String {
         val time = queued.timestampSeconds
-        when (val address = queued.address) {
+        return when (val address = queued.address) {
             is MessageAddress.Channel -> {
                 val configured = slots.firstOrNull { it.index == address.slot }?.channel
                 val channel = if (configured == null) HistoryChannel("slot:${address.slot}",
@@ -684,6 +740,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                 val existing = matchingMessage(database, companion, channel, sender, time, body)
                 val comparison = queuedComparison(time, queued.text, null)
                 linkMessage(database, companion, id, channel, sender, time, body, comparison, existing)
+                channel.identity
             }
             is MessageAddress.Contact -> {
                 val signedPrefix = queued.signedSenderPrefix
@@ -703,6 +760,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
                     queuedComparison(time, queued.text, queued.signedSenderPrefix))
                 if (contact != null) database.execSQL("UPDATE channel SET name = ? WHERE companion = ? AND identity = ?",
                     arrayOf(name, companion, channel.identity))
+                channel.identity
             }
         }
     }

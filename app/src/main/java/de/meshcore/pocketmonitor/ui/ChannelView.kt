@@ -414,7 +414,7 @@ private fun PagedConversation(
                     try {
                         val updated = withContext(Dispatchers.IO) {
                             model.channelMessages(companion, channel.identity, before, CHAT_PAGE_SIZE,
-                                includeUnreadThrough = true, roomSenderNames = roomSenderNames, virtualContactKey = virtualKey)
+                                includeUnreadThrough = true, countPages = !contactConversation, roomSenderNames = roomSenderNames, virtualContactKey = virtualKey)
                         }
                         if (updated != page) page = updated
                         error = null
@@ -507,19 +507,27 @@ private fun PagedConversation(
         val hasNewer = before != null
         val hasOlder = page?.hasOlder == true
         if (!contactConversation || hasOlder || hasNewer) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (contactConversation) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween) {
                 if (!contactConversation || hasNewer) TextButton(enabled = hasNewer, onClick = {
                     boundaries = boundaries.dropLast(1)
                     page = null
                     list.requestScrollToItem(0)
-                }) { Text("Neuere") }
+                }) { Text(if (contactConversation) "Neuere" else "‹ Neuere") }
+                if (!contactConversation) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        val total = page?.let { boundaries.size + it.olderPages }
+                        Text("Seite ${boundaries.size} von ${total ?: "…"}", style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 if (!contactConversation || hasOlder) TextButton(enabled = hasOlder, onClick = {
                     page?.rows?.firstOrNull()?.let {
                         boundaries = boundaries + MessageCursor(it.timestampSeconds, it.sequence)
                         page = null
                         list.requestScrollToItem(0)
                     }
-                }) { Text("Ältere") }
+                }) { Text(if (contactConversation) "Ältere" else "Ältere ›") }
             }
         }
         if (contactConversation) {

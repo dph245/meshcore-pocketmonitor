@@ -5,6 +5,12 @@ Stand 15. Dezember 2026. Die App-Version ist
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
 
+## Chat-Paging im Entwicklungsstand nach 0.4.9
+
+Im Kanalchat bleibt die Navigationszeile auch bei nur einer Seite sichtbar. Zwischen „Neuere“ und „Ältere“ steht einzeilig die aktuelle Seite mit der Gesamtzahl. Die Seitengröße bleibt bei 200 Nachrichten. Ältere Seiten behalten ihren Cursor bei neuen Eingängen. Die Gesamtzahl bezieht sich auf den bisherigen Navigationspfad und kann sich bei der Rückkehr zur neuesten Seite ändern.
+
+Die Historie speichert die letzte Seitenzählung für Companion, Unterhaltung, Cursor, Sortierung und Seitengröße zwischen. Unverwandte Funkframes und Nachrichten anderer Kanäle lösen keine neue Zählung aus. Schreibvorgänge für die betroffene Unterhaltung, Bereinigungen und Restore verwerfen den gespeicherten Wert. Privat- und Roomserver-Chats behalten ihre bisherige Navigation ohne Seitenzählung.
+
 ## Gerätekontakt in 0.4.9
 
 Bei ZInkCore und ZephCore gleicht PocketMonitor vor dem Kontaktabruf die Uhrzeit ab. Für den heuristisch erkannten vContact folgen Vorschau und Verlauf der lokalen Einfügereihenfolge. Die Originalzeitstempel und die Sortierung aller anderen Chats bleiben erhalten.
@@ -50,7 +56,8 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung d
 ## Letzter belegter Test- und Gerätestand
 
 - **0.4.9 (Build 14)** wurde als Release auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden.
-- Der vollständige Standardlauf von `HistoryInstrumentation` meldete auf dem Moto G77 unter der separaten Debug-App-ID `de.meshcore.pocketmonitor.historycheck14` **PASS**. Geprüft wurden unter anderem SQLite-Migration und Paging, Companion-Isolation, Nachrichtenabgleich, verschlüsselter Backup-Restore sowie Companion-Setup und TRACE-Serien über simuliertes TCP auf localhost. Der getestete Arbeitsbaum enthielt auch lokale Änderungen am Chat-Paging.
+- Im **Entwicklungsstand mit Chat-Paging** bestanden alle 196 Debug-JVM-Tests. Der vollständige Standardlauf von `HistoryInstrumentation` meldete auf dem Moto G77 unter der separaten App-ID `de.meshcore.pocketmonitor.historycheck14` **PASS**. Er umfasste auch SQLite-Migration, Companion-Isolation, Nachrichtenabgleich, verschlüsselten Backup-Restore sowie Companion-Setup und TRACE-Serien über simuliertes TCP auf localhost.
+- Die SQLite-Regressionstests prüften 200, 201, 400, 401 und 50.001 Nachrichten, gleiche Zeitstempel ohne Lücken oder Dubletten, einen neuen Eingang bei geöffneter älterer Seite und die Rücknavigation nach automatischer Bereinigung. Der Zähler für SQL-Seitenzählungen blieb nach einem unverwandten Funkframe und einer Nachricht in einem anderen Kanal unverändert. Eine visuelle Prüfung der Compose-Navigation und Laufzeitmessungen auf dem Gerät stehen aus.
 - Der frühere Abbruch in `verifyPrivateContactFilter` ist behoben. Der Test prüft für einen Room-Beitrag zwei verknüpfte Queue-Einträge und null Funkempfänge. Beide TCP-Fixtures prüfen die lokale Temperaturabfrage `27 00 00 00` (hex) und antworten mit dem eigenen Schlüsselpräfix und 25,0 °C. BLE-Simulation, Dauerbetrieb und realer LoRa-Funk waren nicht Teil dieses Laufs.
 
 ### Frühere Prüfungen

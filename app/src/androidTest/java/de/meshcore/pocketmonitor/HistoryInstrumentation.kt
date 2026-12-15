@@ -91,6 +91,7 @@ class HistoryInstrumentation : Instrumentation() {
                     verifyReopenAndRetention(history)
                     verifyLegacyImport(history, legacy)
                 }
+                verifyChatPaging()
                 verifyMessageSync()
                 verifyPrivateContactFilter()
                 verifyGroupSend()
@@ -382,11 +383,63 @@ class HistoryInstrumentation : Instrumentation() {
         check(page.count == 50_001L && page.hasOlderRadio && older.hasOlderRadio)
         check(page.newestRadioFirst.size == 500 && older.newestRadioFirst.size == 500)
         check(older.newestRadioFirst.first().sequence < page.newestRadioFirst.last().sequence)
-        val chat = history.messages(other, public.identity, null)
+        val chat = history.messages(other, public.identity, null, countPages = true)
         val tail = chat.rows.first()
-        val olderChat = history.messages(other, public.identity, MessageCursor(tail.timestampSeconds, tail.sequence))
+        val olderChat = history.messages(other, public.identity, MessageCursor(tail.timestampSeconds, tail.sequence), countPages = true)
+        check(chat.olderPages == 250L && olderChat.olderPages == 249L)
+        check(history.messages(id, public.identity, null, countPages = true).olderPages == 0L)
         check(chat.rows.size == CHAT_PAGE_SIZE && chat.hasOlder && olderChat.hasOlder)
         check(olderChat.rows.last().sequence < tail.sequence)
+    }
+
+    private fun verifyChatPaging() {
+        val file = "paging-test-${UUID.randomUUID()}.db"
+        try {
+            HistoryDatabase(targetContext, file).use { db ->
+                val history = CompanionHistory(db)
+                history.register(id, "Paging", now)
+                val channel = HistoryChannel(public.identity, public.name, 0)
+                fun page(before: MessageCursor? = null) =
+                    history.messages(id, public.identity, before, countPages = true)
+                fun add(number: Int) {
+                    // Same sender second, but allow retention to remove just the oldest entry.
+                    history.beginGroup(id, channel, "Post $number", now + number, "") { null }
+                }
+                for (n in 1..200) add(n)
+                check(!page().hasOlder && page().olderPages == 0L)
+                add(201)
+                check(page().olderPages == 1L)
+                val queries = history.pageCountQueryCount
+                history.append(id, "unrelated", listOf(Received(1, RxFrame(now, byteArrayOf(0x88.toByte())))),
+                    ChannelDecoding.default)
+                history.beginGroup(id, HistoryChannel(private.identity, private.name, 1), "Other", now + 10, "") { null }
+                check(page().olderPages == 1L && history.pageCountQueryCount == queries)
+                for (n in 202..400) add(n)
+                val first = page()
+                check(first.olderPages == 1L)
+                val cursor = first.rows.first().let { MessageCursor(it.timestampSeconds, it.sequence) }
+                val second = page(cursor)
+                check(!second.hasOlder && second.rows.size == CHAT_PAGE_SIZE)
+                add(401)
+                check(page(cursor).rows == second.rows)
+                val newest = page()
+                check(newest.olderPages == 2L)
+                val middle = page(newest.rows.first().let { MessageCursor(it.timestampSeconds, it.sequence) })
+                check(middle.olderPages == 1L)
+                val oldestCursor = middle.rows.first().let { MessageCursor(it.timestampSeconds, it.sequence) }
+                val last = page(oldestCursor)
+                check(!last.hasOlder && last.rows.single().text == "Post 1")
+                check((last.rows + middle.rows + newest.rows).map { it.text } == (1..401).map { "Post $it" })
+
+                // Expire the open last page, then follow the existing boundaries back to the newest.
+                history.prune(now + HISTORY_AGE_MS + 2)
+                check(page(oldestCursor).rows.isEmpty())
+                check(page(newest.rows.first().let { MessageCursor(it.timestampSeconds, it.sequence) }).rows.size == 200)
+                check(page().olderPages == 1L)
+            }
+        } finally {
+            targetContext.deleteDatabase(file)
+        }
     }
 
     private fun verifyReopenAndRetention(history: CompanionHistory) {
