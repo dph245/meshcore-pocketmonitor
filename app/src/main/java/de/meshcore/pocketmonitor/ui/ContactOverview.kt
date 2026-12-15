@@ -65,6 +65,9 @@ internal fun ContactOverview(
     val contacts = remember(status.book) {
         status.book?.list?.contacts.orEmpty().sortedBy { it.displayName.lowercase() }
     }
+    val virtualKey = remember(status.book, status.journalName) {
+        status.journalName?.let(model::virtualContactKey)
+    }
     val groups = remember(contacts) {
         ContactCategory.entries.associateWith { group -> contacts.filter(group::contains) }
     }
@@ -118,7 +121,7 @@ internal fun ContactOverview(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(contact.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("${contact.typeLabel} · ${contact.publicKey.take(12)}",
+                                    Text("${if (contact.publicKey == virtualKey) "Gerätekontakt" else contact.typeLabel} · ${contact.publicKey.take(12)}",
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (contact.isFavorite) {

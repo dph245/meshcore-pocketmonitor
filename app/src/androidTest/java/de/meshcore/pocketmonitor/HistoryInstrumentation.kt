@@ -94,6 +94,7 @@ class HistoryInstrumentation : Instrumentation() {
                 verifyMessageSync()
                 verifyPrivateContactFilter()
                 verifyGroupSend()
+                verifyVirtualOrder()
                 verifyPrivateSend()
                 verifyPrivateAttemptMigration()
                 verifyArchiveDeletion()
@@ -671,6 +672,35 @@ class HistoryInstrumentation : Instrumentation() {
                 for (contact in contacts) {
                     check(history.messages(id, "pm:${contact.publicKey}", null).rows.any { it.text == "Privat" })
                 }
+            }
+        } finally {
+            targetContext.deleteDatabase(file)
+        }
+    }
+
+    private fun verifyVirtualOrder() {
+        val file = "virtual-order-${UUID.randomUUID()}.db"
+        val contact = CompanionContact("CD".repeat(32), "vTest", 1, 0, 0, "", 1, 0.0, 0.0, 1)
+        val channel = "pm:" + contact.publicKey
+        val prefix = contact.publicKey.take(12)
+        try {
+            HistoryDatabase(targetContext, file).use { helper ->
+                val history = CompanionHistory(helper)
+                history.register(id, "Test", now)
+                history.beginPrivate(id, contact, "Frage", now)
+                val frame = "10f40000${prefix}ff00".hexToByteArray() +
+                    GroupSend.timestamp(now / 1000 - 10) + "Antwort".encodeToByteArray()
+                history.appendQueued(id, "order", Received(1, RxFrame(now + 1, frame)), emptyList(),
+                    mapOf(prefix to listOf(contact)))
+                val normal = listOf("Antwort", "Frage")
+                check(history.messages(id, channel, null).rows.map { it.text } == normal)
+                check(history.messages(id, channel, null, virtualContactKey = "AB".repeat(32)).rows.map { it.text } == normal)
+                val latest = history.messages(id, channel, null, 1, virtualContactKey = contact.publicKey)
+                val answer = latest.rows.single()
+                check(latest.hasOlder && answer.text == "Antwort" && answer.timestampSeconds == now / 1000 - 10)
+                val older = history.messages(id, channel, MessageCursor(answer.timestampSeconds, answer.sequence),
+                    1, virtualContactKey = contact.publicKey)
+                check(!older.hasOlder && older.rows.single().text == "Frage")
             }
         } finally {
             targetContext.deleteDatabase(file)

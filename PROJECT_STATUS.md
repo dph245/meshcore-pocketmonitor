@@ -1,9 +1,15 @@
 # MeshCore PocketMonitor – Projektstand
 
-Stand 14. Dezember 2026. Die App-Version ist
-`0.4.8` mit `versionCode` 13. Versionsname und Buildnummer stehen im
+Stand 15. Dezember 2026. Die App-Version ist
+`0.4.9` mit `versionCode` 14. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## Gerätekontakt in 0.4.9
+
+Bei ZInkCore und ZephCore gleicht PocketMonitor vor dem Kontaktabruf die Uhrzeit ab. Für den heuristisch erkannten vContact folgen Vorschau und Verlauf der lokalen Einfügereihenfolge. Die Originalzeitstempel und die Sortierung aller anderen Chats bleiben erhalten.
+
+Der Nutzer hat den vContact im Praxistest bestätigt. Das Release wurde auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden. Der neue SQLite-Instrumentierungstest wurde gebaut, aber nicht ausgeführt.
 
 ## Auditkorrekturen in 0.4.8
 

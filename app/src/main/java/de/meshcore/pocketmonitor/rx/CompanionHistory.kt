@@ -473,6 +473,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
         includeUnreadThrough: Boolean = false,
         roomSenderNames: Map<String, String> = emptyMap(),
         decoding: ChannelDecoding = ChannelDecoding.default,
+        virtualContactKey: String? = null,
     ): HistoryPage<ChannelMessage> {
         // Capture the receipt boundary first so a concurrent arrival stays unread until loaded.
         val unreadThrough = if (includeUnreadThrough && before == null) {
@@ -482,7 +483,12 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             }
         } else null
         val args = arrayListOf(companion, identity)
-        val boundary = if (before == null) "" else {
+        val localOrder = virtualContactKey != null && identity == PRIVATE_ID_PREFIX + virtualContactKey
+        val order = if (localOrder) "message.id DESC" else "sent_at DESC, id DESC"
+        val boundary = if (before == null) "" else if (localOrder) {
+            args.add(before.id.toString())
+            "AND message.id < ?"
+        } else {
             args.addAll(listOf(before.time.toString(), before.id.toString()))
             "AND (sent_at, id) < (?, ?)"
         }
@@ -500,7 +506,7 @@ internal class CompanionHistory(private val helper: HistoryDatabase) {
             FROM message LEFT JOIN group_send ON group_send.message_id = message.id
                 LEFT JOIN private_send ON private_send.message_id = message.id
             WHERE message.companion = ? AND channel = ? $boundary
-            ORDER BY sent_at DESC, id DESC LIMIT ${limit + 1}
+            ORDER BY $order LIMIT ${limit + 1}
         """, args.toTypedArray()).use { cursor ->
             cursor.collect {
                 val time = getLong(2)

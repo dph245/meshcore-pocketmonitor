@@ -481,11 +481,14 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     suspend fun markConversationReadThrough(companion: String, channel: String, through: Long) =
         withContext(Dispatchers.IO) { history.markReadThrough(companion, channel, through) }
 
+    fun virtualContactKey(companion: String) = connection.virtualContactKey(companion)
+
     fun channelMessages(
         companion: String, channel: String, before: MessageCursor?, limit: Int, includeUnreadThrough: Boolean = false,
         roomSenderNames: Map<String, String> = emptyMap(),
+        virtualContactKey: String? = null,
     ) = history.messages(companion, channel, before, limit, includeUnreadThrough, roomSenderNames,
-        connection.channelDecoding(companion) ?: ChannelDecoding.default)
+        connection.channelDecoding(companion) ?: ChannelDecoding.default, virtualContactKey)
 
     // Called by the live view's single IO reader.
     private var publicChannels: Pair<String, List<HistoryChannel>>? = null

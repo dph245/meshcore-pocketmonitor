@@ -56,6 +56,7 @@ import de.meshcore.pocketmonitor.protocol.CompanionOtherParams
 import de.meshcore.pocketmonitor.protocol.CompanionGps
 import de.meshcore.pocketmonitor.protocol.CompanionPosition
 import de.meshcore.pocketmonitor.protocol.CompanionProtocol
+import de.meshcore.pocketmonitor.protocol.VirtualContact
 import de.meshcore.pocketmonitor.protocol.CompanionRead
 import de.meshcore.pocketmonitor.protocol.CompanionProtocol.Command
 import de.meshcore.pocketmonitor.protocol.ContactListResult
@@ -305,6 +306,9 @@ internal class ChannelCatalog(
 internal class CompanionConnection(private val context: Context, private val history: CompanionHistory) {
     private val thread = HandlerThread("Companion").apply { start() }
     private val handler = Handler(thread.looper)
+    private val virtualContacts = context.getSharedPreferences("virtual_contacts", Context.MODE_PRIVATE)
+    fun virtualContactKey(companion: String): String? = virtualContacts.getString(companion, null)
+
     private val installedPrivateRoutes = context.getSharedPreferences("installed_private_routes", Context.MODE_PRIVATE)
     private val mutableStatus = MutableStateFlow(ConnectionStatus())
     val status = mutableStatus.asStateFlow()
@@ -629,6 +633,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private var channelSlots = 0
         private var nextSlot = 0
         private var scopeQueried = false
+        private var clockQuery: CompanionRead? = null
         private var initialMetadataPending = true
         private var channelQuery: ChannelQuery? = null
         private val configuredSlots = mutableListOf<ChannelSlot>()
@@ -757,6 +762,15 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private fun writeCompleted(status: Int?) = guarded {
+            clockQuery?.let { query ->
+                if (status != null) {
+                    finish("Zeitabgleich unbestätigt. Erneut verbinden.", error = true)
+                } else {
+                    query.acknowledgeWrite()
+                    clockProgress(query)
+                }
+                return@guarded
+            }
             setupExchange?.let { exchange ->
                 if (status == null) {
                     exchange.reply.acknowledgeWrite()
@@ -970,6 +984,11 @@ internal class CompanionConnection(private val context: Context, private val his
                     syncQueue.waiting = true
                     handler.post(resumeMessageSync)
                 }
+                clockQuery?.let { query ->
+                    query.receive(frame.bytes)
+                    clockProgress(query)
+                    return@guarded
+                }
                 if (setupActive) {
                     receiveSetupFrame(frame)
                     return@guarded
@@ -1096,16 +1115,47 @@ internal class CompanionConnection(private val context: Context, private val his
                         firmwareLabel = traceRadio.firmware,
                         companionName = selfName?.decodeToString(),
                     )
-                    refreshContacts()
-                    startInitialMetadata()
+                    if (VirtualContact.supported(traceRadio.firmware)) {
+                        startClockQuery(CompanionRead(RoomServer.readTime, RoomServer.TIME_REPLY) { it.size == 5 })
+                    } else startCatalogs()
                 }
             }
+        }
+
+        private fun startClockQuery(query: CompanionRead) {
+            clockQuery = query
+            if (!write(query.command)) {
+                finish("Zeitabgleich konnte nicht gestartet werden.", error = true)
+                return
+            }
+            timeout = Runnable { finish("Zeitabgleich ohne Antwort. Erneut verbinden.", error = true) }
+                .also { handler.postDelayed(it, 5_000) }
+        }
+
+        private fun clockProgress(query: CompanionRead) {
+            val reply = query.result ?: return
+            clearTimeout()
+            clockQuery = null
+            if (query.command.contentEquals(RoomServer.readTime)) {
+                val correction = VirtualContact.correction(reply, System.currentTimeMillis() / 1000)
+                if (correction != null) {
+                    startClockQuery(CompanionRead(correction, CompanionProtocol.OK) { it.size == 1 })
+                    return
+                }
+            }
+            // An explicit rejection leaves the serial channel usable.
+            startCatalogs()
+        }
+
+        private fun startCatalogs() {
+            refreshContacts()
+            startInitialMetadata()
         }
 
         fun refreshContacts() = guarded {
             val contacts = mutableStatus.value.contacts
             if (!transportReady) return@guarded
-            if (!contacts.canRefresh || channelQuery != null || telemetryQuery != null || messageSync != null ||
+            if (clockQuery != null || !contacts.canRefresh || channelQuery != null || telemetryQuery != null || messageSync != null ||
                 searches.history.value.busy || traceCommand != null || group != null || privateCommand != null ||
                 management != null || setupActive || privatePathQuery != null || commandChannelUncertain) {
                 return@guarded
@@ -1150,6 +1200,8 @@ internal class CompanionConnection(private val context: Context, private val his
                         finish("Kontakte konnten nicht in der Historie gespeichert werden.", error = true)
                         return
                     }
+                    val virtualKey = VirtualContact.key(traceRadio.firmware, selfName, contacts.book?.list?.contacts.orEmpty())
+                    virtualContacts.edit().putString(checkNotNull(journalName), virtualKey).apply()
                     contactsByPrefix = contacts.book?.list?.contacts.orEmpty().groupBy { it.publicKey.take(12) }
                     stalePrivatePrefixes.clear()
                     updateSendableContacts()
@@ -1401,7 +1453,7 @@ internal class CompanionConnection(private val context: Context, private val his
         private fun pollTelemetryWhenIdle(): Unit = guarded {
             if (!transportReady) return@guarded
             if (commandChannelUncertain) return@guarded
-            if (contactTransfer != null || channelQuery != null || messageSync != null || telemetryQuery != null ||
+            if (clockQuery != null || contactTransfer != null || channelQuery != null || messageSync != null || telemetryQuery != null ||
                 searches.history.value.busy || traceCommand != null || group != null || privateCommand != null ||
                 management != null || setupActive || privatePathQuery != null
             ) {

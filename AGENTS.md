@@ -59,6 +59,7 @@ PocketMonitor ist eine native Android-App für MeshCore-Companions. Sie verbinde
 
 - Erhalte Migration und Datenbestand bei Schemaänderungen. `HistoryDatabase` definiert Erstellung und Upgrades, `CompanionHistory` die Transaktionen und Paginierung. Die Frist richtet sich nach lokaler Empfangs- beziehungsweise Sendezeit. Für Funk-RX (`0x88`) gilt das globale Limit von 1–30 Tagen aus den gesicherten App-Einstellungen, für andere RX-Einträge und eigene Sendevorgänge gelten 30 Tage. Empfangene Nachrichten bleiben bis zum Ablauf ihres letzten verknüpften Eintrags erhalten. TSV-Import, Wiederaufnahme, Dubletten und getrennte Companion-Historien müssen funktionsfähig bleiben.
 - TRACE-Presets und Reihen sind nach vollständigem Companion-Schlüssel getrennt. Reihen speichern die Pfaddefinition als Kopie und haben eigene Versuchsdaten. Behalte die App-Sicherungen mit Schema 10 beim Lesen kompatibel.
+- ZInkCore `9d09bce` und ZephCore `de9471b` aktivieren den vContact erst bei gültiger Uhrzeit. Zeitabgleich vor der Kontaktliste durchführen. Der virtuelle Kontakt steht am Listenende und hat kein eigenes Typbit. Die heuristische Zuordnung gilt nur für Anzeige und lokale ID-Sortierung einschließlich Vorschau und Seitengrenze.
 - Der Kanalchat ermittelt den Scope beim Lesen aus dem ersten noch gespeicherten verknüpften Funkframe nach RX-ID. Reine Warteschlangennachrichten enthalten keinen Scope. Verwende wie in den Paketdetails `scopeLabel()`.
 - Der Lesestatus liegt in SQLite (`message.unread`). `CompanionHistory.unreadConversations()` liefert die Markierungen nach Companion und Unterhaltung. Änderungen am Lesestatus müssen bei geänderten Zeilen die History-Revision erhöhen, damit die Oberfläche die Markierungen neu lädt.
 - Beim Öffnen einer Unterhaltung erfasst `CompanionHistory.messages()` mit `includeUnreadThrough = true` die höchste ungelesene Nachrichten-ID in `unreadThrough`. `markReadThrough()` erfasst damit auch ältere, noch nicht geladene Seiten und lässt spätere Eingänge ungelesen.
@@ -86,7 +87,7 @@ Setze den SDK-Pfad über die lokale Entwicklungsumgebung oder `local.properties`
 ./gradlew :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
 ```
 
-Pflege Versionsname und steigenden Android-`versionCode` in `app/build.gradle.kts`. Der Verbindungstab liest beide aus `BuildConfig`. Gradle verwendet den Versionsnamen auch für den APK-Präfix `pocketmonitor-<Version>`, einschließlich der Instrumentierungs-APK.
+Erhöhe vor jedem Release-Build in `app/build.gradle.kts` sowohl den Versionsnamen (`pocketMonitorVersion`) als auch den Android-`versionCode`, damit jeder Teststand eindeutig erkennbar ist. Der Verbindungstab liest beide aus `BuildConfig`. Gradle verwendet den Versionsnamen auch für den APK-Präfix `pocketmonitor-<Version>`, einschließlich der Instrumentierungs-APK.
 
 Der normale Release nutzt R8 und das eingecheckte `app/src/main/baseline-prof.txt`. `-PscrollBenchmark` baut die synthetische Debug-Fixture mit eigener App-ID `.scrollbenchmark`. `-PprofileRelease` baut den separat installierbaren und lokal debug-signierten Release `.profiling`. Für die synthetische Release-Fixture beide Flags verwenden. `tools/measure-scroll.sh` misst Scrollen über ADB. Reguläre APKs ohne diese Flags bauen.
 
