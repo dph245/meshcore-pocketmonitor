@@ -1,17 +1,17 @@
 # MeshCore PocketMonitor – Projektstand
 
 Stand 15. Dezember 2026. Die App-Version ist
-`0.4.9` mit `versionCode` 14. Versionsname und Buildnummer stehen im
+`0.4.10` mit `versionCode` 15. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
 
-## Adaptive Nachrichteneingabe im Entwicklungsstand nach 0.4.9
+## Adaptive Nachrichteneingabe in 0.4.10
 
 Im Kanalchat stehen Eingabefeld und „Senden“ bei ausreichender Breite nebeneinander. Bei knapper Breite nutzt das Feld die ganze Zeile. Bytezähler und „Senden“ stehen dann darunter. Damit bleibt der Platzhalter „Nachricht“ auch bei 240 dp und 150 % Schrift einzeilig.
 
 Privat- und Roomserver-Chats verwenden bei Bedarf eine kompaktere Feldbeschriftung. Bytezähler, Beschäftigt-Status und Versandoptionen können auf mehrere Zeilen ausweichen. `StableStatus` reserviert auch im Leerlauf Platz für „Companion beschäftigt“.
 
-## Chat-Paging im Entwicklungsstand nach 0.4.9
+## Chat-Paging in 0.4.10
 
 Im Kanalchat bleibt die Navigationszeile auch bei nur einer Seite sichtbar. Die App misst die Texte bei der aktuellen Schriftgröße. Bei knappem Platz wird „Seite 1 von 251“ zu „1 / 251“. Reicht die Breite weiterhin nicht aus, ersetzen Pfeile die Schaltflächentexte „Neuere“ und „Ältere“. Für Screenreader bleiben die vollständigen Bezeichnungen hinterlegt.
 
@@ -62,6 +62,11 @@ Der Nutzer hat den vContact im Praxistest bestätigt. Auch die SQLite-Prüfung d
 - `c846f51` bis `8363976` (22. November) ergänzten Empfangspfaddetails, Kartenpicker und größeren Kartendialog, einen platzsparenden Sync-Status, Kanal-Langdruckmenüs und das Sammel-Lesen. `eab4bda` und `59bfe3a` hielten die Pflege- und Testgeräte-Regeln in `AGENTS.md` fest.
 
 ## Letzter belegter Test- und Gerätestand
+
+- **0.4.10 (Build 15)** wurde am 15. Dezember 2026 mit R8 gebaut. Alle 196 Release-JVM-Tests bestanden. Release-Lint meldete 0 Fehler, 6 Warnungen und 1 Hinweis.
+- Nach Zertifikatsabgleich wurde die mit dem lokalen Android-Debugschlüssel signierte `pocketmonitor-0.4.10-release.apk` auf dem Moto G77 per Update über 0.4.9 installiert. Die zurückgelesene APK war bytegleich (SHA-256 `5e5db6acb09485526a62c6f87814a8c78344403b4cac108c93fd4d598d028de6`). Android bestätigte den Kaltstart der `MainActivity` in 599 ms.
+
+### Prüfungen vor dem Release 0.4.10
 
 - **0.4.9 (Build 14)** wurde als Release auf dem Moto G77 installiert und gestartet. 196 Release-JVM-Tests und Lint bestanden.
 - Im **Entwicklungsstand mit Chat-Paging** bestanden alle 196 Debug-JVM-Tests. Der vollständige Standardlauf von `HistoryInstrumentation` meldete auf dem Moto G77 unter der separaten App-ID `de.meshcore.pocketmonitor.historycheck14` **PASS**. Er umfasste auch SQLite-Migration, Companion-Isolation, Nachrichtenabgleich, verschlüsselten Backup-Restore sowie Companion-Setup und TRACE-Serien über simuliertes TCP auf localhost.
