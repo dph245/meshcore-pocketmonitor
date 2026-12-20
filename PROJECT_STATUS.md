@@ -1,9 +1,21 @@
 # MeshCore PocketMonitor – Projektstand
 
-Stand 15. Dezember 2026. Die App-Version ist
-`0.4.14` mit `versionCode` 19. Versionsname und Buildnummer stehen im
+Stand 21. Dezember 2026. Die App-Version ist
+`0.4.15` mit `versionCode` 20. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## HF-Diagnose in 0.4.15
+
+Die [Live-Ansicht](README.md#hf-diagnose) nutzt die serielle Companion-CLI. MeshCore `26079dea` spiegelt das CLI-Präfix auch bei unbekannten Kommandos. ZephCore `de9471b` belegt CAD-Format, Fehlalarme pro Probe und Sampler-Zähler r/b/a/d. Dieser Quellstand belegt weder die beiden neueren Befehle noch die Bedeutung von c/l. Für diese Erweiterungen dienen die bereitgestellten M1- und T1000-E-Ausgaben als Formatbeleg. Das lokale Antwortformat hat keine Fortsetzung für abgeschnittene Frames.
+
+`HfSession` prüft die drei Befehle einzeln. Eine erfolglose Ersterkennung bleibt bis zur nächsten Verbindung aus der Aktualisierung ausgeschlossen. Bei unklarem seriellem Timeout sperrt die bestehende Sitzung weitere Kommandos einschließlich des Nachrichtenabrufs bis zur Neuverbindung. `HfSample` trennt Messwerte und Abrufzeit von der Darstellung. SQLite-Verläufe, Zeitreihen, Gerätevergleiche und Frozen-Backoff-Auswertungen bleiben zurückgestellt.
+
+Debug vor der Versionserhöhung und R8-Release 0.4.15 jeweils mit 217 bestandenen JVM-Tests, keine übersprungen. Lint meldet jeweils 0 Fehler, 7 Warnungen und 1 Hinweis. Sieben HF-Tests prüfen die Geräte-Fixtures, Varianten und Grenzfälle, lokale Frames, Teilunterstützung, Sitzungswechsel, simulierten Antwortausfall und verspätete Antworten. Kein realer Timer- oder Transporttest. Keine SQLite-Instrumentierung, BLE-Simulation, Emulatorprüfung oder HF-Aussendung für diesen Arbeitsstand.
+
+Moto G77 mit übereinstimmendem lokalem Android-Debugzertifikat von 0.4.14 auf 0.4.15 (Build 20) aktualisiert. Installierte APK bytegleich zurückgelesen, SHA-256 `0d05477d1e874cd4733eb3d6e360b099f932b576880647d2d1b29b3002cdd41f`. MainActivity erfolgreich kalt gestartet (613 ms). Die HF-Diagnose prüft der Nutzer.
+
+Offen bleibt die Geräteabnahme mit beiden Firmwarefamilien über BLE und TCP. Auf Sichtbarkeit, gekürzte Antworten, parallelen Nachrichtenempfang und das Ende des 60-Sekunden-Abrufs beim Schließen und im Hintergrund achten.
 
 ## DISCOVER in 0.4.14
 

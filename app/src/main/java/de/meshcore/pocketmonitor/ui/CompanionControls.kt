@@ -22,7 +22,7 @@ import de.meshcore.pocketmonitor.ble.ManagementStatus
 import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.CompanionManagement
 
-private enum class CompanionPanel { SCOPE, CLI, POSITION, LOCATION_SETTINGS, RADIO_SETTINGS, REBOOT }
+private enum class CompanionPanel { SCOPE, CLI, HF, POSITION, LOCATION_SETTINGS, RADIO_SETTINGS, REBOOT }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -32,6 +32,10 @@ internal fun CompanionControls(status: ManagementStatus, model: MonitorViewModel
     var rebootPending by remember(status.session) { mutableStateOf(false) }
     var feedback by remember(status.session) { mutableStateOf<Result<String>?>(null) }
     val ready = status.available && !status.busy
+
+    if (panel == null && status.cliTextLimit != null && status.available) {
+        HfProbe(status.session, model)
+    }
 
     fun sendAdvert(flood: Boolean) {
         if (!ready || advertPending) return
@@ -51,6 +55,9 @@ internal fun CompanionControls(status: ManagementStatus, model: MonitorViewModel
             Text("Scope ändern")
         }
         OutlinedButton(onClick = { panel = CompanionPanel.CLI }) { Text("Companion-CLI") }
+        if (status.hf.isNotEmpty()) {
+            OutlinedButton(onClick = { panel = CompanionPanel.HF }) { Text("HF-Diagnose") }
+        }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { sendAdvert(false) }, enabled = ready && !advertPending) {
@@ -91,6 +98,7 @@ internal fun CompanionControls(status: ManagementStatus, model: MonitorViewModel
             },
             onDismiss = { panel = null },
         )
+        CompanionPanel.HF -> HfDialog(status, model) { panel = null }
         CompanionPanel.CLI -> CompanionTerminal(
             status = status,
             terminal = model.cliTerminal(status.session),

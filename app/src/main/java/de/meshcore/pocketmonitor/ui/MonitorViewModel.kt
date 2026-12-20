@@ -394,6 +394,8 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
             repeaterTerminals[target] = it
         }
 
+    suspend fun readHf(session: String, refresh: Boolean) = connection.readHf(session, refresh)
+
     fun manageCompanion(session: String, action: CompanionAction, completed: (Result<String?>) -> Unit) {
         connection.manage(session, action) { result ->
             viewModelScope.launch { completed(result) }

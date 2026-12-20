@@ -176,6 +176,18 @@ Jedes Senden führt einen einzelnen Funkversuch über den gewählten AUTO- oder 
 
 Im Anmeldedialog für Repeater und Roomserver speichert die Option „Passwort auf diesem Gerät speichern“ das Passwort nach der bestätigten Anmeldung. Beim nächsten Öffnen ist es verdeckt vorausgefüllt. „Gespeichertes Passwort löschen“ entfernt den Eintrag im selben Dialog. Der Eintrag ist an die vollständigen öffentlichen Schlüssel des Companions und des Zielkontakts sowie an den Zieltyp gebunden. Die App verwendet AES-GCM mit einem Schlüssel im Android Keystore. App- und Companion-Sicherungen sowie Android-Backup und Gerätetransfer enthalten diese Einträge nicht.
 
+## HF-Diagnose
+
+Unter **Verbindung** erscheint **HF-Diagnose** neben der Companion-CLI, sobald mindestens eine gültige Antwort vorliegt. Ab Companion-Protokoll 14 prüft die App in dieser Ansicht pro Verbindung einzeln `get lbt.stats`, `get cad.stats` und `get cad.ceiling`. Der Firmware-Name spielt keine Rolle. Der Abruf erfolgt lokal über BLE oder TCP und lässt Funkparameter und Zähler unverändert.
+
+Öffnen aktualisiert die Werte. **Aktualisieren** startet einen neuen Abruf. **Auto · 60 s** läuft nur bei geöffneter Diagnose im Vordergrund. Der Nachrichtenabruf hat Vorrang. Die Uhrzeit zeigt den letzten erfolgreichen Teilabruf. Bei einem Fehler oder nach zwei Minuten markiert die App betroffene Werte als veraltet. Bleibt die serielle Antwort aus, greift die bestehende Befehlssperre bis zur Neuverbindung.
+
+- **Listen Before Talk** zeigt, wie oft CAD vor einem Sendeversuch einen belegten Kanal meldete. Der Anteil ist `busy / (clr + busy)`. Er misst keine zeitliche Kanalauslastung und bestätigt keine Aussendung.
+- **Adaptive CAD** hebt den aktuellen Arbeitspunkt hervor. Die Balken zeigen Fehlalarme pro Probe (`f / p`). Ohne Versuche steht ein Strich anstelle einer Quote. Bei kurzen oder abgeschnittenen Antworten können einzelne Werte oder Arbeitspunkte fehlen.
+- **RSSI-Sampler** zeigt die mittlere Streuung und den Anteil der Bursts ohne Streuung. Zusätzliche Zähler ohne belegte Bedeutung behalten ihre Firmware-Kürzel.
+
+Die Ansicht hält nur die letzten Live-Werte der aktuellen Verbindung im Speicher.
+
 ## Akku und Noise Floor
 
 PocketMonitor liest nach der Initialisierung und dann etwa alle 30 Sekunden die Akkuspannung des verbundenen Companions (`GET_BATT_AND_STORAGE`, Millivolt → Volt) und ab Companion-Protokollversion 8 den Noise Floor (`GET_STATS`, Radio-Untertyp, dBm). Die Abfrage wartet, solange eine Kontaktabfrage oder DISCOVER läuft. Ein Strich steht für einen noch fehlenden oder nicht verfügbaren Messwert. [Companion-Firmware](https://github.com/meshcore-dev/MeshCore/blob/main/examples/companion_radio/MyMesh.cpp)

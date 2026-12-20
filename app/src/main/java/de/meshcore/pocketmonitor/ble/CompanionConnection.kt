@@ -1,5 +1,8 @@
 package de.meshcore.pocketmonitor.ble
 
+import de.meshcore.pocketmonitor.protocol.HfQuery
+import de.meshcore.pocketmonitor.protocol.HfSample
+import de.meshcore.pocketmonitor.protocol.HfSession
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -187,6 +190,7 @@ internal data class ManagementStatus(
     val canReadContactSettings: Boolean,
     val autoAddAll: Boolean?,
     val autoAddConfig: CompanionAutoAddConfig?,
+    val hf: Map<HfQuery, HfSample>,
 )
 
 private class SetupExchange(val reply: CompanionRead) {
@@ -488,6 +492,10 @@ internal class CompanionConnection(private val context: Context, private val his
 
     fun refreshContacts() {
         handler.post { current?.refreshContacts() }
+    }
+
+    suspend fun readHf(session: String, refresh: Boolean) = withContext(setupDispatcher) {
+        current?.readHf(session, refresh)
     }
 
     fun manage(session: String, action: CompanionAction, completed: (Result<String?>) -> Unit) {
@@ -1007,16 +1015,11 @@ internal class CompanionConnection(private val context: Context, private val his
                     return@guarded
                 }
                 management?.reply?.let { reply ->
-                    val prefix = management?.cliPrefix
                     if (reply is ContactByKeyQuery && frame.code == CompanionProtocol.CONTACT &&
                         CompanionContact.decode(frame.bytes)?.publicKey != reply.key
                     ) return@guarded
-                    if (frame.code != CompanionManagement.CLI_REPLY || prefix == null ||
-                        CompanionManagement.cliReply(frame.bytes, prefix) != null
-                    ) {
-                        reply.receive(frame.bytes)
-                        managementProgress()
-                    }
+                    reply.receive(frame.bytes)
+                    managementProgress()
                     return@guarded
                 }
                 privateCommand?.let { command ->
@@ -1563,6 +1566,7 @@ internal class CompanionConnection(private val context: Context, private val his
                     canReadContactSettings,
                     otherParams?.autoAddAll,
                     autoAddConfig,
+                    hf.samples,
                 )
             } else null
             mutableStatus.value = state.copy(
@@ -1834,6 +1838,36 @@ internal class CompanionConnection(private val context: Context, private val his
             pendingIdentityFrames = null
         }
 
+        private val hf = HfSession(discoverSession)
+
+        suspend fun readHf(session: String, refresh: Boolean) {
+            if (session != hf.id) return
+            for (query in hf.queries(refresh)) {
+                // Yield between commands so pending queue commits and message retrieval take priority.
+                while (current === this && !commandChannelUncertain && transportReady) {
+                    val limit = mutableStatus.value.management?.cliTextLimit ?: return
+                    if (query.command.length > limit || query !in hf.queries(refresh)) break
+                    if (commandBusy() || privateTx != null || syncQueue.waiting || syncQueue.hasPendingCommits) {
+                        delay(250)
+                        continue
+                    }
+                    val ticket = hf.begin(query) ?: return
+                    val done = CompletableDeferred<Unit>()
+                    manage(session, CompanionAction.RunCli(query.command)) { result ->
+                        // Closing the panel cancels the waiter, never the active serial transaction.
+                        if (current === this) {
+                            hf.complete(ticket, result.getOrNull(), System.currentTimeMillis())
+                            publishCommandState()
+                        }
+                        done.complete(Unit)
+                    }
+                    done.await()
+                    delay(100)
+                    break
+                }
+            }
+        }
+
         fun manage(session: String, action: CompanionAction, completed: (Result<String?>) -> Unit) = guarded {
             val state = mutableStatus.value
             val unavailable = when {
@@ -1965,7 +1999,7 @@ internal class CompanionConnection(private val context: Context, private val his
                     writeManagement(CompanionRead(command, Command.APP_START.expectedReply))
                 }
                 is CompanionAction.RunCli ->
-                    writeManagement(CompanionRead(command, CompanionManagement.CLI_REPLY))
+                    writeManagement(CompanionManagement.cliRead(command, checkNotNull(prefix)))
                 is CompanionAction.LoginRoom -> {
                     roomLogin = RoomLoginExchange(action.key)
                     roomAuthenticated = action.authenticated

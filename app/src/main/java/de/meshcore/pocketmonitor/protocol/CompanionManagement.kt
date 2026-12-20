@@ -297,6 +297,10 @@ internal object CompanionManagement {
         return byteArrayOf(RUN_CLI) + prefix.encodeToByteArray() + bytes
     }
 
+    fun cliRead(command: ByteArray, prefix: String) = CompanionRead(command, CLI_REPLY) {
+        cliReply(it, prefix) != null
+    }
+
     fun cliReply(frame: ByteArray, prefix: String): String? {
         if (frame.firstOrNull() != CLI_REPLY.toByte()) return null
         val text = frame.decodeToString(startIndex = 1)
