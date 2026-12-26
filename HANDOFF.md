@@ -1,10 +1,29 @@
-# PocketMonitor 0.4.15 · Übergabe vom 21. Dezember 2026
+# PocketMonitor 0.4.16 · Übergabe vom 26. Dezember 2026
 
-**Der Nutzer übernimmt den Praxistest der HF-Diagnose mit ThinkNode M1 und Seeed T1000-E selbst.** Die beiden bisherigen Geräteausgaben sind Parser-Fixtures. Für Build 20 liegt noch keine Rückmeldung zur Anzeige auf dem Moto G77 vor.
+**Der Nutzer hat den Abruf aus dem Adressbuch nach dem Update getestet und bestätigt, dass er funktioniert.** Diese Rückmeldung kam nach dem Commit und aktualisiert den offenen Bedienungstest in [PROJECT_STATUS.md](PROJECT_STATUS.md#anon-req-im-kontaktbuch-in-0416). Es gibt keinen gemeldeten Fehler und keinen weiteren Entwicklungsauftrag.
 
 ## Stand vor dieser Übergabe
 
-Am 21. Dezember um 00:43 Uhr MEZ stand `main` auf `f60f066d6896c587ace8ff6adaec65c9f0ffcd66`. Der Push auf `origin/main` wurde im Release-Durchlauf bestätigt. Der lokale Tracking-Branch stimmt überein. Index und Arbeitsbaum waren sauber, keine unversionierten Dateien. Diese Übergabe ändert ausschließlich [HANDOFF.md](HANDOFF.md) und bleibt uncommitted. Keine neuen Tests, Gerätezugriffe oder Remote-Abfragen für die Übergabe.
+26. Dezember 2026, 22:02 Uhr MEZ. Branch `main`, HEAD `dad857e601530b6a755661d7e4abb1508b03b4f7`. Push und Remote-HEAD wurden im vorherigen Schritt bestätigt. Der lokale Tracking-Branch stimmt überein. Index und Arbeitsbaum sauber, keine unversionierten Dateien. Nur diese Übergabe ändert `HANDOFF.md` und bleibt uncommitted. Für die Übergabe keine neuen Tests, Geräte- oder Remote-Zugriffe.
+
+## ANON REQ im Kontaktbuch · Build 21
+
+- [Kontakte → Repeater](README.md#repeater-abrufen-und-speichern) bietet ohne DISCOVER oder Login zwei bewusste Aktionen. Typ 2 holt Name und Eigentümerinfo gemeinsam, auch bei leerer Info. Typ 1 holt die Regionen separat. Die Antworten bleiben im [Kontaktdialog](app/src/main/java/de/meshcore/pocketmonitor/ui/ContactOverview.kt), der gespeicherte Name bleibt erhalten. [DISCOVER](app/src/main/java/de/meshcore/pocketmonitor/ui/DiscoverView.kt) verwendet dieselben Bedienelemente.
+- [ReadContactInfo und ReadDiscoverInfo](app/src/main/java/de/meshcore/pocketmonitor/protocol/CompanionManagement.kt) unterscheiden die Zielprüfung. [CompanionConnection](app/src/main/java/de/meshcore/pocketmonitor/ble/CompanionConnection.kt) verlangt beim Adressbuch den passenden Companion und einen frisch per vollständigem Schlüssel bestätigten Repeater. Fehlende oder temporäre Kontakte sind nur bei DISCOVER zulässig. Gemeinsame serielle Sitzung ab Protokoll 13, BLE-MTU mindestens 151 oder TCP.
+- **DIRECT Zero Hop ist Nutzervorgabe.** [DiscoverPath](app/src/main/java/de/meshcore/pocketmonitor/protocol/DiscoverPath.kt) sichert Flood- oder Mehrhop-Pfade je Companion und Ziel vor der Änderung. Erst nach bestätigten null Hops senden. Nach Antwort oder Funk-Timeout wiederherstellen und zurücklesen. Bei Abbruch kann Zero Hop bestehen bleiben. Der nächste manuelle Abruf desselben Ziels am selben Companion prüft zuerst die Wiederherstellung. Für die Funkanfrage erneut tippen.
+
+## Prüfstand vom 26. Dezember 2026
+
+- Host · [Debug vor Versionswechsel](app/build/reports/tests/testDebugUnitTest/index.html) und [R8-Release 0.4.16](app/build/reports/tests/testReleaseUnitTest/index.html) gebaut, je 219 JVM-Tests bestanden, keine übersprungen. [Debug-Lint](app/build/reports/lint-results-debug.html) und [Release-Lint](app/build/reports/lint-results-release.html) je 0 Fehler, 7 Warnungen, 1 Hinweis. Lokale Berichte können überschrieben werden.
+- Simulation · [JVM-Pfadtests](app/src/test/java/de/meshcore/pocketmonitor/DiscoverPathTest.kt) mit synthetischen Kontaktframes einschließlich Schlüsselprüfung, Zero Hop und Wiederherstellung. Keine BLE-Simulation, SQLite-Instrumentierung oder Emulatorprüfung für diesen Stand.
+- Moto G77 · Nach Zertifikatsvergleich mit lokalem Debugschlüssel von 0.4.15 aktualisiert. [Installierte Release-APK](app/build/outputs/apk/release/pocketmonitor-0.4.16-release.apk) bytegleich zurückgelesen, SHA-256 `af2b003243d106a5c33d0d52498dedd37f22caa6fa03884fd05e69aea7f0e947`. MainActivity kalt in 787 ms gestartet. [Installationsbeleg](PROJECT_STATUS.md#anon-req-im-kontaktbuch-in-0416)
+- Reale HF · Erfolgreicher Praxistest laut Nutzer. Keine eigene Funkmessung durch Codex. Companion, Firmware, Transport, einzelne Abfragetypen und Pfadbytes wurden im Feedback nicht aufgeschlüsselt.
+
+## Empfehlungen für die nächste Sitzung
+
+1. Den Adressbuchabruf als praktisch bestätigt behandeln. Bei späteren Pfadänderungen mit gesondertem Funkauftrag prüfen, ob der zuvor gelesene Pfad nach Erfolg und Timeout wieder übereinstimmt und die Wiederherstellung nach Trennung ohne erneute Aussendung erfolgt.
+2. Die HF-Diagnose aus 0.4.15 bleibt ein eigenes Thema. Der Nutzer übernimmt den Praxistest mit M1 und T1000-E. Bei Rückmeldung Anzeige und gekürzte Antworten je Firmware und Transport mit den lokalen Ausgaben vergleichen. Die bisherigen Beispiele sind Parser-Fixtures.
+3. Ältere offene Punkte bei passendem Auftrag aufgreifen, darunter dauerhaftes DISCOVER-Speichern nach Neustart, CLI-Tastatur, TalkBack, Sortierung nach Neustart und Temperaturanzeige. Bei Historienänderungen den [Standardrunner](AGENTS.md#datenbanktests) isoliert bis PASS ausführen.
 
 ## HF-Diagnose · Build 20
 
@@ -16,23 +35,7 @@ Am 21. Dezember um 00:43 Uhr MEZ stand `main` auf `f60f066d6896c587ace8ff6adaec6
 - MeshCore `26079dea` spiegelt das Präfix auch bei unbekannten Befehlen. ZephCore `de9471b` belegt CAD und Sampler r/b/a/d. Für LBT und Ceiling liegen die Nutzerbeispiele vor. Die Bedeutung von c/l bleibt offen. Lange Antworten können ohne Fortsetzung abgeschnitten werden. Fehlende Felder nicht als Null interpretieren.
 - Nur Live-Werte im Sitzungsspeicher. SQLite-Historie, Zeitreihen, Gerätevergleiche und Frozen-Backoff-Auswertung sind zurückgestellt.
 
-## Prüfstand vom 21. Dezember 2026
-
-| Ebene | Ergebnis und Beleg |
-| --- | --- |
-| Host | [Debug vor Versionserhöhung](app/build/reports/tests/testDebugUnitTest/index.html) und [R8-Release 0.4.15](app/build/reports/tests/testReleaseUnitTest/index.html) gebaut, je 217 JVM-Tests bestanden, keine übersprungen. [Debug-Lint](app/build/reports/lint-results-debug.html) und [Release-Lint](app/build/reports/lint-results-release.html) je 0 Fehler, 7 Warnungen, 1 Hinweis. Lokale Berichte können überschrieben werden. |
-| Simulation | [Sieben HF-Tests](app/src/test/java/de/meshcore/pocketmonitor/HfDiagnosticsTest.kt) auf der JVM bestanden, darunter Geräteformate, Teilunterstützung, unbekannte Befehle, Sitzungswechsel, Antwortausfall und verspätete Antworten. Kein realer Timer-, BLE-Simulator- oder TCP-Gerätetest für die Diagnose. |
-| SQLite und Emulator | Keine SQLite-Instrumentierung oder Emulatorprüfung für Build 20. |
-| Moto G77 | Nach Zertifikatsvergleich Update von 0.4.14 mit lokalem Debugschlüssel, installierte [Release-APK](app/build/outputs/apk/release/pocketmonitor-0.4.15-release.apk) bytegleich zurückgelesen. SHA-256 `0d05477d1e874cd4733eb3d6e360b099f932b576880647d2d1b29b3002cdd41f`. MainActivity kalt in 613 ms gestartet. [Installationsbeleg](PROJECT_STATUS.md#hf-diagnose-in-0415) |
-| Reale HF | Keine Aussendung oder HF-Messung durch Codex für Build 20. Praxistest beider Companions durch den Nutzer offen. |
-
-## Empfohlene nächste Schritte
-
-1. Nutzerergebnisse für M1 und T1000-E auswerten. Je Gerät Firmwarestand und Transport berücksichtigen. Anzeige, aktuellen Arbeitspunkt, Prozentwerte und eventuell gekürzte Zeilen gegen die jeweilige lokale Ausgabe prüfen. Die Zähler können zwischen Abrufen steigen.
-2. Bei entsprechender Rückmeldung prüfen, ob der 60-Sekunden-Abruf beim Schließen und im Hintergrund endet und der Nachrichtenempfang weiterläuft. Auf originaler Firmware ohne passende Antworten muss die Ansicht verborgen bleiben. BLE und TCP getrennt bewerten. Keine eigenen Funkversuche ohne Auftrag.
-3. Frühere offene Themen nur bei passendem Auftrag fortsetzen. [DISCOVER 0.4.14](PROJECT_STATUS.md#discover-in-0414) wartet auf Nachweise zu Pfadwiederherstellung nach Erfolg, Timeout und Abbruch sowie dauerhaftem Speichern nach Neustart. Name und Eigentümerinfo gemeinsam abrufen, Regionen separat. Bekannte Schlüssel nicht erneut speichern, temporäre Plätze nie löschen. Weitere Punkte sind CLI-Tastatur, TalkBack, Sortierung nach Neustart und Temperaturanzeige. Bei Historienänderungen den [Standardrunner](AGENTS.md#datenbanktests) isoliert bis PASS ausführen.
-
-## Rückmeldung des Nutzers
+## Frühere Rückmeldungen des Nutzers
 
 - Vor Build 19 bestätigte der Nutzer bei mehreren Repeatern Name, Eigentümerinfo und Regionen. Er meldete die Neustartsperre beim Speichern und die Ablehnung bekannter Kontakte mit abweichendem Pfad. Die tatsächlich verwendeten Pfadbytes und Firmwareversionen sind unbekannt.
 - Der Nutzer bestätigte den vContact in 0.4.9 im Praxistest.
