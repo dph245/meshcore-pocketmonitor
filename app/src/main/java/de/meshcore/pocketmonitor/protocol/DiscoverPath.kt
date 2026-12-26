@@ -1,9 +1,11 @@
 package de.meshcore.pocketmonitor.protocol
 
-/** One serialized DISCOVER detail request. Only the path field (length + 64 bytes)
+/** One serialized ANON REQ detail request. Only the path field (length + 64 bytes)
  * is carried across writes. All other fields come from the latest contact read.
  */
-internal class DiscoverPath(val key: String) {
+internal class DiscoverPath(val key: String, private val requireRepeater: Boolean = false) {
+    constructor(request: CompanionAction.ReadAnonInfo) : this(request.key, request is CompanionAction.ReadContactInfo)
+
     enum class Step { READ, SET, CHECK, RADIO, RESTORE_READ, RESTORE_WRITE, RESTORE_CHECK, DONE }
     var step = Step.READ
         private set
@@ -46,7 +48,7 @@ internal class DiscoverPath(val key: String) {
             return Next.Read
         }
         if (step == Step.READ && frame.contentEquals(byteArrayOf(1, 2))) {
-            if (saved == null) return send()
+            if (saved == null) return if (requireRepeater) Next.Stop("Repeater nicht mehr im Kontaktbuch.") else send()
             step = Step.DONE
             return Next.Stop("Kontakt nicht mehr vorhanden. Pfadsicherung verworfen. Bitte erneut abrufen.")
         }
@@ -55,7 +57,7 @@ internal class DiscoverPath(val key: String) {
         } ?: return Next.Stop("Kontaktprüfung fehlgeschlagen.")
         val path = PrivateSend.outgoingPath(contact)
         val zero = path?.prefixes?.isEmpty() == true
-        if (step == Step.READ && saved == null && contact.type == 0 && zero) return send()
+        if (!requireRepeater && step == Step.READ && saved == null && contact.type == 0 && zero) return send()
         if (contact.type != CompanionContact.TYPE_REPEATER) return Next.Stop("Kein passender Repeater-Kontakt.")
         if (path == null && contact.outPathLength != PrivateSend.UNKNOWN_PATH) return Next.Stop("Ungültiger Kontaktpfad.")
         val current = frame.toHexString(35, 100)

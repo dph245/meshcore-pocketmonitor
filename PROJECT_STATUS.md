@@ -1,9 +1,17 @@
 # MeshCore PocketMonitor – Projektstand
 
-Stand 21. Dezember 2026. Die App-Version ist
-`0.4.15` mit `versionCode` 20. Versionsname und Buildnummer stehen im
+Stand 26. Dezember 2026. Die App-Version ist
+`0.4.16` mit `versionCode` 21. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## ANON REQ im Kontaktbuch in 0.4.16
+
+Unter **Kontakte → Repeater** lassen sich Name und Eigentümerinfo gemeinsam sowie Regionen separat ohne DISCOVER abrufen. Der Kontakt muss beim frischen Lesen anhand des vollständigen Schlüssels als Repeater bestätigt sein. Beide Einstiege teilen sich die Prüfung auf DIRECT Zero Hop und die Pfadwiederherstellung.
+
+Debug vor Versionswechsel und R8-Release 0.4.16 jeweils mit 219 bestandenen JVM-Tests, keine übersprungen. Lint jeweils mit 0 Fehlern, 7 Warnungen und 1 Hinweis.
+
+Moto G77 nach Zertifikatsvergleich mit lokalem Debugschlüssel von 0.4.15 auf 0.4.16 aktualisiert. Installierte APK bytegleich zurückgelesen, SHA-256 `af2b003243d106a5c33d0d52498dedd37f22caa6fa03884fd05e69aea7f0e947`. MainActivity kalt in 787 ms gestartet. Keine SQLite-Instrumentierung, BLE-Simulation, Emulator- oder Funkprüfung für diese Änderung. Offen bleiben Dialogbedienung und reale Pfadwiederherstellung nach Erfolg, Timeout und Verbindungsabbruch.
 
 ## HF-Diagnose in 0.4.15
 

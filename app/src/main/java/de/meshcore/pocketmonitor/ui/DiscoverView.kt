@@ -214,7 +214,6 @@ private fun DiscoverDetails(
     val contact = connection.contacts.book?.list?.contacts?.find { same && it.publicKey == key }
     val details = run.answers[key to DiscoverInfo.OWNER]
     val reportedName = details?.substringBefore('\n')?.trim()
-    val owner = details?.substringAfter('\n')
     val regions = run.answers[key to DiscoverInfo.REGIONS]
     var editedName by remember { mutableStateOf<String?>(null) }
     val name = editedName ?: reportedName?.takeIf { it.isNotBlank() } ?: key.take(8)
@@ -245,16 +244,9 @@ private fun DiscoverDetails(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(key, style = MaterialTheme.typography.bodySmall)
-                Text("Direkter Abruf ohne Hops. Ein abweichender Kontaktpfad wird vorübergehend geändert und anschließend wiederhergestellt.", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton({ execute(CompanionAction.ReadDiscoverInfo(run.tag, key, DiscoverInfo.OWNER)) }, enabled = enabled) {
-                    Text("Name und Eigentümerinfo abrufen")
+                RepeaterInfoActions(details, regions, enabled) { info ->
+                    execute(CompanionAction.ReadDiscoverInfo(run.tag, key, info))
                 }
-                reportedName?.let { Text("Name · " + it.ifBlank { "Keine Angabe" }) }
-                owner?.let { Text("Eigentümerinfo · " + it.ifBlank { "Keine Angabe" }) }
-                OutlinedButton({ execute(CompanionAction.ReadDiscoverInfo(run.tag, key, DiscoverInfo.REGIONS)) }, enabled = enabled) {
-                    Text("Regionen (Scopes) abrufen")
-                }
-                regions?.let { Text(it.split(',').filter(String::isNotBlank).joinToString(", ").ifBlank { "Keine Regionen gemeldet." }) }
                 HorizontalDivider()
                 if (reception.response.fullPublicKey) {
                     if (contact != null) {
@@ -278,4 +270,25 @@ private fun DiscoverDetails(
         },
         confirmButton = { TextButton(dismiss) { Text("Schließen") } },
     )
+}
+
+@Composable
+internal fun RepeaterInfoActions(
+    details: String?,
+    regions: String?,
+    enabled: Boolean,
+    request: (DiscoverInfo) -> Unit,
+) {
+    val reportedName = details?.substringBefore('\n')?.trim()
+    val owner = details?.substringAfter('\n')
+    Text("Direkter Abruf ohne Hops. Ein abweichender Kontaktpfad wird vorübergehend geändert und anschließend wiederhergestellt.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ request(DiscoverInfo.OWNER) }, enabled = enabled) {
+        Text("Name und Eigentümerinfo abrufen")
+    }
+    reportedName?.let { Text("Name · " + it.ifBlank { "Keine Angabe" }) }
+    owner?.let { Text("Eigentümerinfo · " + it.ifBlank { "Keine Angabe" }) }
+    OutlinedButton({ request(DiscoverInfo.REGIONS) }, enabled = enabled) {
+        Text("Regionen (Scopes) abrufen")
+    }
+    regions?.let { Text(it.split(',').filter(String::isNotBlank).joinToString(", ").ifBlank { "Keine Regionen gemeldet." }) }
 }

@@ -32,7 +32,12 @@ internal sealed interface CompanionAction {
     data class SetAutoAddAll(override val enabled: Boolean) : SetOtherParam
     data class SetPathHashWidth(val bytes: Int) : CompanionAction
     data class SetGpsEnabled(val enabled: Boolean) : CompanionAction
-    data class ReadDiscoverInfo(val runTag: UInt, val key: String, val info: DiscoverInfo) : CompanionAction
+    sealed interface ReadAnonInfo : CompanionAction {
+        val key: String
+        val info: DiscoverInfo
+    }
+    data class ReadDiscoverInfo(val runTag: UInt, override val key: String, override val info: DiscoverInfo) : ReadAnonInfo
+    data class ReadContactInfo(override val key: String, override val info: DiscoverInfo) : ReadAnonInfo
     data class AddContact(val key: String, val name: String, val category: ContactCategory, val discovered: Boolean = false) : CompanionAction
     data class RemoveContact(val key: String) : CompanionAction
     data class SetContactFavorite(val key: String, val favorite: Boolean) : CompanionAction

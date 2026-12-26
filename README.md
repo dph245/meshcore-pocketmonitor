@@ -140,11 +140,13 @@ In **Live-Funk** und **Letzte 30 Sekunden** ergänzen die Balken den SNR-Wert in
 
 ### Repeater abrufen und speichern
 
-Tippe auf einen Treffer und warte das Antwortfenster ab. Für die Detailabfragen brauchst du denselben Companion, den vollständigen öffentlichen Schlüssel des Repeaters und Companion-Protokoll 13 oder höher. Bei BLE muss die MTU mindestens 151 betragen. Unter 179 verwirft die App Antworten genau am Nutzdatenlimit, weil sie abgeschnitten sein könnten.
+**Bekannter Repeater:** Öffne unter **Kontakte → Repeater** den gewünschten Eintrag. Du kannst Name und Eigentümerinfo oder die Regionen direkt im Dialog abrufen, ohne Suchlauf oder Anmeldung. Die Antworten bleiben im geöffneten Dialog. Der gespeicherte Name bleibt unverändert. Der Repeater muss ohne Zwischenstation erreichbar sein.
 
-- **Name und Eigentümerinfo abrufen** sendet eine gemeinsame ANON REQ. Bei leerer Eigentümerinfo bleibt der Name sichtbar. Die App übernimmt ihn als Vorschlag ins noch unbearbeitete Namensfeld.
+**DISCOVER:** Tippe auf einen Treffer und warte das Antwortfenster ab. Für beide Einstiege brauchst du denselben Companion, den vollständigen öffentlichen Schlüssel des Repeaters und Companion-Protokoll 13 oder höher. Bei BLE muss die MTU mindestens 151 betragen. Unter 179 verwirft die App Antworten genau am Nutzdatenlimit, weil sie abgeschnitten sein könnten.
+
+- **Name und Eigentümerinfo abrufen** sendet eine gemeinsame ANON REQ. Bei leerer Eigentümerinfo bleibt der Name sichtbar. Bei DISCOVER übernimmt die App ihn als Vorschlag ins noch unbearbeitete Namensfeld.
 - **Regionen (Scopes) abrufen** sendet eine eigene Anfrage. Der Repeater meldet die für Flood freigegebenen Regionen, soweit sie in die Antwort passen.
-- **Als Repeater speichern** schreibt den Kontakt erst auf Tastendruck mit direktem Pfad ohne Zwischenstation. Ohne abgerufenen Namen dienen die ersten acht Hex-Zeichen als editierbarer Vorschlag. Bei bereits gespeichertem Schlüssel bleibt die Schaltfläche deaktiviert.
+- Nur bei DISCOVER verfügbar. **Als Repeater speichern** schreibt den Kontakt erst auf Tastendruck mit direktem Pfad ohne Zwischenstation. Ohne abgerufenen Namen dienen die ersten acht Hex-Zeichen als editierbarer Vorschlag. Bei bereits gespeichertem Schlüssel bleibt die Schaltfläche deaktiviert.
 
 **Kontaktpfad.** Für eine Abfrage stellt die App einen vorhandenen Flood- oder Mehrhop-Pfad vorübergehend auf Zero Hop. Nach der Antwort oder einem Funk-Timeout prüft sie die Wiederherstellung. Bei einem Verbindungsabbruch kann der direkte Pfad bestehen bleiben. Verbinde denselben Companion und rufe denselben Repeater erneut ab. Bei offener Pfadsicherung prüft die App zuerst die Wiederherstellung. Tippe danach für die Funkanfrage noch einmal.
 

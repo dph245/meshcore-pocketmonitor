@@ -48,6 +48,7 @@ import de.meshcore.pocketmonitor.protocol.CompanionAction
 import de.meshcore.pocketmonitor.protocol.CompanionContact
 import de.meshcore.pocketmonitor.protocol.CompanionManagement
 import de.meshcore.pocketmonitor.protocol.ContactCategory
+import de.meshcore.pocketmonitor.protocol.DiscoverInfo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -59,7 +60,7 @@ internal fun ContactOverview(
 ) {
     var category by remember { mutableStateOf(ContactCategory.CHAT) }
     var adding by remember { mutableStateOf(false) }
-    var selectedKey by remember { mutableStateOf<String?>(null) }
+    var selectedKey by remember(management?.session, status.journalName) { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<CompanionContact?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     val contacts = remember(status.book) {
@@ -158,6 +159,8 @@ private fun ContactDetailsDialog(
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var answers by remember(contact.publicKey) { mutableStateOf(emptyMap<DiscoverInfo, String>()) }
+    var reading by remember(contact.publicKey) { mutableStateOf(false) }
     var pending by remember(contact.publicKey) { mutableStateOf(false) }
     var error by remember(contact.publicKey) { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -190,7 +193,21 @@ private fun ContactDetailsDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(contact.typeLabel)
                 Text(contact.publicKey, style = MaterialTheme.typography.bodySmall)
-                if (pending) Text("Favoritenmarkierung wird abgeglichen …")
+                if (ContactCategory.REPEATER.contains(contact)) {
+                    RepeaterInfoActions(answers[DiscoverInfo.OWNER], answers[DiscoverInfo.REGIONS], enabled && !pending) { info ->
+                        pending = true
+                        reading = true
+                        answers = answers - info
+                        error = null
+                        onChange(CompanionAction.ReadContactInfo(contact.publicKey, info)) { result ->
+                            pending = false
+                            reading = false
+                            result.onSuccess { text -> if (text != null) answers = answers + (info to text) }
+                                .onFailure { error = it.message ?: "Abruf fehlgeschlagen." }
+                        }
+                    }
+                }
+                if (pending) Text(if (reading) "Repeater wird abgefragt …" else "Favoritenmarkierung wird abgeglichen …")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },

@@ -208,7 +208,7 @@ private class ManagementTransaction(
     var cliPrefix: String? = null
     var channelChange: ChannelChange? = null
     var verifyingChannel = false
-    val discoverPath = (action as? CompanionAction.ReadDiscoverInfo)?.let { DiscoverPath(it.key) }
+    val discoverPath = (action as? CompanionAction.ReadAnonInfo)?.let { DiscoverPath(it) }
     var discoverWriteAccepted = false
     var infoExchange: DiscoverInfoExchange? = null
     var repeaterExchange: RepeaterAdminExchange? = null
@@ -1880,13 +1880,17 @@ internal class CompanionConnection(private val context: Context, private val his
                 action is CompanionAction.LoginRoom && action.command.size > mtu - 3 -> "BLE-MTU für die Anmeldung zu klein."
                 action is CompanionAction.LoginRoom && history.groupScopeDirty(checkNotNull(journalName)) ->
                     scopeRecoveryMessage()
+                action is CompanionAction.ReadContactInfo && (journalName == null || state.contacts.journalName != journalName ||
+                    state.contacts.book?.list?.contacts?.none {
+                        it.publicKey == action.key && it.type == CompanionContact.TYPE_REPEATER
+                    } != false) -> "Repeater nicht im Kontaktbuch dieses Companions."
                 action is CompanionAction.ReadDiscoverInfo && !searches.hasTarget(journalName, action) ->
                     "Dieser Suchlauf gehört nicht zum verbundenen Companion."
-                action is CompanionAction.ReadDiscoverInfo && (firmwareVersion ?: 0) < 13 ->
-                    "ANON REQ für unbekannte Repeater benötigt Companion-Protokoll 13."
-                action is CompanionAction.ReadDiscoverInfo && mtu < CompanionProtocol.CONTACT_FRAME_MTU ->
+                action is CompanionAction.ReadAnonInfo && (firmwareVersion ?: 0) < 13 ->
+                    "ANON REQ für Repeater benötigt Companion-Protokoll 13."
+                action is CompanionAction.ReadAnonInfo && mtu < CompanionProtocol.CONTACT_FRAME_MTU ->
                     "Für die Kontaktprüfung ist BLE-MTU 151 oder TCP erforderlich."
-                action is CompanionAction.ReadDiscoverInfo && roomLogin != null -> "Eine Roomserver-Anmeldung läuft bereits."
+                action is CompanionAction.ReadAnonInfo && roomLogin != null -> "Eine Roomserver-Anmeldung läuft bereits."
                 action is CompanionAction.Repeater -> repeaterUnavailable(action)
                 action is CompanionAction.LogoutRoom && roomLogin?.key == action.key -> "Die Anmeldung läuft noch."
                 action is CompanionAction.LogoutRoom && !validRoom(action.key) -> "Roomserver ist nicht verfügbar."
@@ -1944,7 +1948,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 is CompanionAction.SetOtherParam -> Command.APP_START.encode()
                 is CompanionAction.SetPathHashWidth -> CompanionManagement.pathHashCommand(action.bytes)
                 is CompanionAction.SetGpsEnabled -> CompanionManagement.gpsCommand(action.enabled)
-                is CompanionAction.ReadDiscoverInfo -> action.info.command(action.key)
+                is CompanionAction.ReadAnonInfo -> action.info.command(action.key)
                 is CompanionAction.AddContact -> CompanionManagement.addContact(action)
                 is CompanionAction.RemoveContact -> CompanionManagement.removeContact(action.key)
                 is CompanionAction.SetContactFavorite -> {
@@ -1987,7 +1991,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 return@guarded
             }
             when (action) {
-                is CompanionAction.ReadDiscoverInfo -> writeManagement(ContactByKeyQuery(action.key))
+                is CompanionAction.ReadAnonInfo -> writeManagement(ContactByKeyQuery(action.key))
                 is CompanionAction.AddContact, is CompanionAction.RemoveContact ->
                     prepareContactChange(action, command)
                 CompanionAction.ReadLocationSettings, CompanionAction.ReadRadioSettings, CompanionAction.ReadTraceRadio,
@@ -2316,7 +2320,7 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private fun discoverPathProgress(
-            tx: ManagementTransaction, request: CompanionAction.ReadDiscoverInfo, frame: ByteArray,
+            tx: ManagementTransaction, request: CompanionAction.ReadAnonInfo, frame: ByteArray,
         ) {
             val path = checkNotNull(tx.discoverPath)
             val id = privateRouteKey(request.key)
@@ -2361,7 +2365,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 return
             }
             val request = tx.action
-            if (request is CompanionAction.ReadDiscoverInfo && tx.discoverPath?.step != DiscoverPath.Step.RADIO) {
+            if (request is CompanionAction.ReadAnonInfo && tx.discoverPath?.step != DiscoverPath.Step.RADIO) {
                 discoverPathProgress(tx, request, frame)
                 return
             }
@@ -2388,7 +2392,7 @@ internal class CompanionConnection(private val context: Context, private val his
                 return
             }
             when (val action = tx.action) {
-                is CompanionAction.ReadDiscoverInfo -> {
+                is CompanionAction.ReadAnonInfo -> {
                     val exchange = checkNotNull(tx.infoExchange)
                     val sent = exchange.accept(frame)
                     when {

@@ -29,10 +29,31 @@ class DiscoverPathTest {
         }
     }
 
+    @Test fun addressBookRequiresFreshRepeaterWithMatchingFullKey() {
+        val request = CompanionAction.ReadContactInfo(key, DiscoverInfo.OWNER)
+        for (frame in listOf(missing, contact(0, 0), contact(0, 1), contact(0, 3), contact(0).apply { this[32] = 0 })) {
+            assertTrue(DiscoverPath(request).advance(frame) is Next.Stop)
+        }
+        for (length in listOf(0, 64, 128)) {
+            assertEquals(Next.Send, DiscoverPath(request).advance(contact(length)))
+        }
+    }
+
+    @Test fun addressBookRequiresZeroHopReadbackBeforeEitherRequest() {
+        for (info in DiscoverInfo.entries) {
+            val request = CompanionAction.ReadContactInfo(key, info)
+            val path = DiscoverPath(request)
+            assertTrue(path.advance(contact(255)) is Next.Write)
+            assertEquals(Next.Read, path.advance(ok))
+            assertTrue(path.advance(contact(1)) is Next.Stop)
+            assertTrue(DiscoverPath(request).advance(contact(0), path.original) is Next.Write)
+        }
+    }
+
     @Test fun restoreDirectOrFloodOnSuccessAndTimeoutWithFreshMetadata() {
         for (length in listOf(1, 63, 66, 96, 129, 149, 255)) {
             for (error in listOf(null, "timeout")) {
-                val path = DiscoverPath(key)
+                val path = DiscoverPath(CompanionAction.ReadContactInfo(key, DiscoverInfo.REGIONS))
                 val before = contact(length)
                 val change = (path.advance(before) as Next.Write).bytes
                 assertArrayEquals(before.copyOf().apply { this[0] = 9; fill(0, 35, 100) }, change)
