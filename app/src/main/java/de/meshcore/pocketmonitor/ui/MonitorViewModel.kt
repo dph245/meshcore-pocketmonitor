@@ -1,5 +1,6 @@
 package de.meshcore.pocketmonitor.ui
 
+import de.meshcore.pocketmonitor.protocol.GpsQuery
 import android.app.Application
 import android.content.Context
 import android.database.sqlite.SQLiteException
@@ -393,6 +394,9 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         repeaterTerminals[target]?.takeIf { it.session == session } ?: CliTerminalState(session).also {
             repeaterTerminals[target] = it
         }
+
+    suspend fun readGpsDiagnostics(session: String, queries: Set<GpsQuery>) =
+        connection.readGpsDiagnostics(session, queries)
 
     suspend fun readHf(session: String, refresh: Boolean) = connection.readHf(session, refresh)
 

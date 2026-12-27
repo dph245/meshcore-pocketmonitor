@@ -1,9 +1,44 @@
 # MeshCore PocketMonitor – Projektstand
 
-Stand 26. Dezember 2026. Die App-Version ist
-`0.4.16` mit `versionCode` 21. Versionsname und Buildnummer stehen im
+Stand 27. Dezember 2026. Die App-Version ist
+`0.4.18` mit `versionCode` 23. Versionsname und Buildnummer stehen im
 Verbindungstab, der Versionsname steht auch im APK-Dateinamen. Die
 dauerhaften Entwicklungs- und Prüfregeln stehen in [AGENTS.md](AGENTS.md).
+
+## Skyplot im GPS-Tab in 0.4.18
+
+Release mit R8 und lokalem Testschlüssel auf dem Moto G77 über 0.4.17 installiert. Signatur, APK-Hash und Kaltstart geprüft. 229 Release-JVM-Tests bestanden. Lint meldet sieben Warnungen und einen Hinweis.
+
+Die App erkennt `gps sky` Format 1 und `gps quality` getrennt anhand der lokalen
+Antworten. Sie lädt bis zu 16 Seiten mit je vier Satelliten. Zu einer
+Momentaufnahme gehören der Zeitpunkt des Abrufs und das Datenalter bei
+Aufnahme. Ein neuer Abruf ersetzt die Anzeige auch bei leerem Standby-Ergebnis.
+Die aufklappbare Liste zeigt Signalwerte auf einer Skala von 0 bis 99.
+Offene Kreise und Striche kennzeichnen fehlende Werte. Die Auswahl im
+Diagramm und in der Liste verwendet System und PRN.
+
+Die getestete sky7 basiert auf ZInkCore 1af85242 mit den Erweiterungen aus 247a413b.
+Die JVM-Tests prüfen unter anderem sieben zusammengehörige T1000-E-Seiten
+mit 28 Satelliten sowie falsche IDs, fehlende Seiten und Status-Fallbacks.
+Die Nutzerbilder vom Moto G77 zeigen vier Konstellationen vor dem Fix
+(25 gemeldet, 10 mit Signalwert) und im Standby (29 gemeldet, 15 mit
+Signalwert, 9 im Fix). Offen bleiben die ausgeklappte Liste, Auswahl,
+Schriftgrößen und Live-Abrufe über BLE und TCP mit parallelem Nachrichtenabruf.
+
+## GPS-Diagnose in 0.4.17
+
+Der sechste Haupttab liest die lokale CLI ab Companion-Protokoll 14. Beim
+Öffnen und manuellen Aktualisieren prüft er die Antwortformate. Live wiederholt
+er erkannte Abfragen mit 2, 5, 15 oder 30 Sekunden Pause. Die letzten 60
+Messpunkte und Rohantworten der letzten Runde bleiben nur im geöffneten Tab.
+Die beobachtete Wartezeit bis zum Fix hängt vom Abfragetakt ab. Die Firmware
+liefert ihre eigene Fixdauer mit `gps fix_stats`, sofern unterstützt.
+
+Quellvergleich mit MeshCore `26079dea`, ZephCore `de9471b` und `7ba0f93`
+sowie ZInkCore `1af85242`. Die Satellitenaufteilung benötigt einen passenden
+Build und Modulbericht. Die App ändert weder GPS noch Modulkonfiguration.
+Offen bleiben Anzeige und Bedienung am Moto G77, reale CLI-Antworten über
+BLE und TCP, Standby, Fixwechsel und Nachrichtenabruf während der Live-Anzeige.
 
 ## ANON REQ im Kontaktbuch in 0.4.16
 

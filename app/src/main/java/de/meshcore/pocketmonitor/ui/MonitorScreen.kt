@@ -173,6 +173,7 @@ internal fun MonitorScreen(
                             MonitorTab("Nachrichten", R.drawable.ic_tab_messages, unreadHere.isNotEmpty()),
                             MonitorTab("Verbindung", R.drawable.ic_tab_settings),
                             MonitorTab("Kontakte", R.drawable.ic_tab_contacts),
+                            MonitorTab("GPS-Diagnose", R.drawable.ic_tab_gps),
                         ),
                         Modifier.align(Alignment.CenterHorizontally),
                     )
@@ -337,6 +338,10 @@ internal fun MonitorScreen(
                                 Modifier.weight(1f), kind = conversationKind, unread = unreadHere,
                                 channelManagement = connection.channelManagement)
                         }
+                    }
+                } else if (selectedTab == 5) {
+                    key(connection.management?.session) {
+                        GpsTab(connection.management, model, Modifier.weight(1f))
                     }
                 } else if (selectedTab == 4) {
                     key(connection.management?.session) {

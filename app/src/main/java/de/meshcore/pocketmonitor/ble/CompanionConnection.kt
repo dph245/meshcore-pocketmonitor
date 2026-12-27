@@ -1,5 +1,8 @@
 package de.meshcore.pocketmonitor.ble
 
+import de.meshcore.pocketmonitor.protocol.GpsQuery
+import de.meshcore.pocketmonitor.protocol.GpsSky
+import de.meshcore.pocketmonitor.protocol.GpsSnapshot
 import de.meshcore.pocketmonitor.protocol.HfQuery
 import de.meshcore.pocketmonitor.protocol.HfSample
 import de.meshcore.pocketmonitor.protocol.HfSession
@@ -492,6 +495,10 @@ internal class CompanionConnection(private val context: Context, private val his
 
     fun refreshContacts() {
         handler.post { current?.refreshContacts() }
+    }
+
+    suspend fun readGpsDiagnostics(session: String, queries: Set<GpsQuery>) = withContext(setupDispatcher) {
+        current?.readGpsDiagnostics(session, queries)
     }
 
     suspend fun readHf(session: String, refresh: Boolean) = withContext(setupDispatcher) {
@@ -1839,6 +1846,36 @@ internal class CompanionConnection(private val context: Context, private val his
         }
 
         private val hf = HfSession(discoverSession)
+
+        suspend fun readGpsDiagnostics(session: String, queries: Set<GpsQuery>): GpsSnapshot? {
+            if (session != discoverSession) return null
+            val replies = linkedMapOf<GpsQuery, String>()
+            var skyDeadline = Long.MAX_VALUE
+            suspend fun send(command: String): String? {
+                val limit = mutableStatus.value.management?.cliTextLimit ?: return null
+                if (command.length > limit) return null
+                while (true) {
+                    if (current !== this || commandChannelUncertain || !transportReady) return null
+                    if (SystemClock.elapsedRealtime() >= skyDeadline) return null
+                    if (!commandBusy() && privateTx == null && !syncQueue.waiting && !syncQueue.hasPendingCommits) break
+                    delay(250)
+                }
+                // A cancelled tab may stop waiting, but the serial command still has to finish.
+                val done = CompletableDeferred<String?>()
+                if (command == GpsQuery.SKY.command) skyDeadline = SystemClock.elapsedRealtime() + 30_000L
+                manage(session, CompanionAction.RunCli(command)) { done.complete(it.getOrNull()) }
+                val reply = done.await()
+                delay(100)
+                return reply
+            }
+            // Capture last so the 30-second snapshot window is reserved for its own pages.
+            for (query in queries - GpsQuery.SKY) send(query.command)?.let { replies[query] = it }
+            if (GpsQuery.SKY in queries) send(GpsQuery.SKY.command)?.let { replies[GpsQuery.SKY] = it }
+            val sky = replies[GpsQuery.SKY]?.let(GpsSky::header)
+            val rows = sky?.let { GpsSky.read(it, ::send) }
+            if (current !== this || commandChannelUncertain || !transportReady) return null
+            return GpsSnapshot(replies, rows?.takeIf { SystemClock.elapsedRealtime() < skyDeadline })
+        }
 
         suspend fun readHf(session: String, refresh: Boolean) {
             if (session != hf.id) return
